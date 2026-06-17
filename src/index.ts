@@ -38,20 +38,18 @@ async function main() {
     process.exit(1);
   }
 
-  // Initialize PTSL client
-  let client: PTSLClient;
+  // Initialize PTSL client. The actual connection to Pro Tools is established
+  // lazily on the first tool call, so the MCP server still starts (and stays
+  // up) even if Pro Tools isn't running yet. We attempt an eager connection
+  // here purely for a faster first call and clearer startup logging.
+  const client = new PTSLClient(config.protoPath, config.serverAddress);
   try {
-    client = new PTSLClient(config.protoPath, config.serverAddress);
-    await client.connect();
-    await client.registerConnection('Pro Tools MCP Server');
+    await client.ensureReady('Pro Tools MCP Server');
   } catch (error) {
-    console.error(`Failed to connect to Pro Tools: ${error}`);
-    console.error('');
-    console.error('Make sure:');
-    console.error('  1. Pro Tools is running');
-    console.error('  2. PTSL server is available on localhost:31416');
-    console.error('  3. Your PTSL.proto file matches your Pro Tools version');
-    process.exit(1);
+    console.error(`⚠️  Could not connect to Pro Tools yet: ${error}`);
+    console.error('   The MCP server will start anyway and connect on the first tool use.');
+    console.error('   Make sure Pro Tools is running with the PTSL server on '
+      + `${config.serverAddress}, and that your PTSL.proto matches your Pro Tools version.`);
   }
 
   // Create MCP server
@@ -526,7 +524,11 @@ Use \`ptsl_command\` for:
   await server.connect(transport);
 
   console.error('Pro Tools MCP Server running');
-  console.error(`Connected to Pro Tools with session ID: ${client.getSessionId()}`);
+  if (client.getSessionId()) {
+    console.error(`Connected to Pro Tools with session ID: ${client.getSessionId()}`);
+  } else {
+    console.error('Not yet connected to Pro Tools — will connect on the first tool use.');
+  }
 }
 
 main().catch((error) => {

@@ -22,6 +22,12 @@ export class PTSLClient {
   private sessionId: string = '';
   private connected: boolean = false;
   private allowedPermissionGroups: Set<PermissionGroup>;
+  private lastConnectivityState: grpc.connectivityState | null = null;
+  // Set true when an established connection drops and we silently re-register.
+  // The newly-open Pro Tools session may be a different document, so writes are
+  // blocked until the caller re-verifies the session identity (see sendRequest).
+  private sessionUnverified: boolean = false;
+  private lastKnownSessionName: string = '';
 
   constructor(protoPath: string, serverAddress: string = 'localhost:31416') {
     this.protoPath = protoPath;
@@ -98,16 +104,87 @@ export class PTSLClient {
       const protoDescriptor = grpc.loadPackageDefinition(packageDefinition) as any;
       const ptslService = protoDescriptor.ptsl.PTSL;
 
-      // Create client
+      // Create client. Keepalive lets gRPC notice a dead peer (e.g. Pro Tools
+      // was quit) even while the connection is otherwise idle, so the
+      // connectivity watcher below can promptly invalidate a stale session.
       this.client = new ptslService(
         this.serverAddress,
-        grpc.credentials.createInsecure()
+        grpc.credentials.createInsecure(),
+        {
+          'grpc.keepalive_time_ms': 10000,
+          'grpc.keepalive_timeout_ms': 5000,
+          'grpc.keepalive_permit_without_calls': 1,
+        }
       );
 
       this.connected = true;
+      this.watchConnectivity();
       console.error(`✓ Connected to PTSL server at ${this.serverAddress}`);
     } catch (error) {
       throw new Error(`Failed to connect to PTSL server: ${error}`);
+    }
+  }
+
+  /**
+   * Watch the gRPC channel connectivity. If an established connection drops
+   * (READY -> not READY), the Pro Tools process may have been quit/restarted,
+   * which leaves our session id pointing at a dead instance. Pro Tools does not
+   * reject a stale id with an error — it silently returns empty data — so we
+   * proactively clear the session here and let the next request re-register.
+   */
+  private watchConnectivity(): void {
+    if (!this.client || typeof this.client.getChannel !== 'function') {
+      return;
+    }
+    const channel = this.client.getChannel();
+
+    const arm = () => {
+      let state: grpc.connectivityState;
+      try {
+        state = channel.getConnectivityState(false);
+      } catch {
+        return; // channel closed
+      }
+
+      if (
+        this.lastConnectivityState === grpc.connectivityState.READY &&
+        state !== grpc.connectivityState.READY
+      ) {
+        // The connection we had has dropped (Pro Tools quit/restarted). Clear
+        // the session so the next request re-registers, and require the caller
+        // to re-verify the session before any write — the re-registered
+        // connection may be pointing at a different open document.
+        console.error('⚠️  Connection to Pro Tools dropped — session cleared; writes require re-verification.');
+        this.sessionId = '';
+        this.sessionUnverified = true;
+      }
+      this.lastConnectivityState = state;
+
+      try {
+        channel.watchConnectivityState(state, Infinity, () => arm());
+      } catch {
+        // channel closed; stop watching
+      }
+    };
+
+    arm();
+  }
+
+  /**
+   * Ensure the client is ready to talk to Pro Tools.
+   *
+   * Loads the proto/creates the gRPC client (if not already done) and registers
+   * a session (if not already registered). This is safe to call before every
+   * request: it is a no-op once connected and registered, and it allows the MCP
+   * server to start even when Pro Tools isn't running yet — the connection is
+   * established lazily on the first tool use that needs it.
+   */
+  async ensureReady(appName: string = 'Pro Tools MCP Server'): Promise<void> {
+    if (!this.connected) {
+      await this.connect();
+    }
+    if (!this.sessionId) {
+      await this.registerConnection(appName);
     }
   }
 
@@ -137,13 +214,102 @@ export class PTSLClient {
    * Send a request to Pro Tools
    */
   async sendRequest(commandId: number, requestBody: any = {}, skipSessionId: boolean = false): Promise<any> {
-    if (!this.connected) {
-      throw new Error('Not connected to PTSL server. Call connect() first.');
+    // Lazily connect/register on first use. skipSessionId is only set by
+    // registerConnection itself, so guarding on it avoids infinite recursion.
+    if (!skipSessionId) {
+      await this.ensureReady();
+    } else if (!this.connected) {
+      await this.connect();
     }
 
     // Check permissions for this command
     this.checkCommandPermission(commandId, requestBody);
 
+    // After an auto-reconnect the open document may have changed underneath us,
+    // so block destructive operations until the caller re-verifies the session.
+    // Read-only commands (including the session queries used to verify) proceed.
+    if (!skipSessionId && this.sessionUnverified && !isReadOnlyCommand(commandId)) {
+      const current = await this.peekSessionName();
+      throw new Error(
+        'Write blocked: the connection to Pro Tools was reset (it may have been restarted, '
+        + 'or a different session may now be open). '
+        + `Currently open session: ${current ? `'${current}'` : 'unknown'}`
+        + (this.lastKnownSessionName ? ` (previously '${this.lastKnownSessionName}')` : '')
+        + '. Verify this is the intended session by calling get_session_info, then retry.'
+      );
+    }
+
+    try {
+      const response = await this.rawSend(commandId, requestBody, skipSessionId);
+      this.recordSessionIdentity(commandId, response);
+      return response;
+    } catch (error) {
+      // Never try to recover the registration request itself (avoids recursion).
+      if (skipSessionId) {
+        throw error;
+      }
+
+      if (this.isConnectionError(error)) {
+        // Pro Tools is unreachable (closed, or not started yet). Drop the
+        // session id so the next call re-registers against a fresh instance
+        // instead of reusing a now-dead session, and require re-verification
+        // before writes once it comes back.
+        this.sessionId = '';
+        this.sessionUnverified = true;
+        throw error;
+      }
+
+      if (this.isStaleSessionError(error)) {
+        // Pro Tools is reachable but rejected our session id — typically because
+        // it was restarted and our id belongs to the previous instance.
+        this.sessionId = '';
+        this.sessionUnverified = true;
+        if (isReadOnlyCommand(commandId)) {
+          await this.ensureReady();
+          const response = await this.rawSend(commandId, requestBody, skipSessionId);
+          this.recordSessionIdentity(commandId, response);
+          return response;
+        }
+        // Writes must pass back through the verification gate on a later call.
+        throw error;
+      }
+
+      throw error;
+    }
+  }
+
+  /**
+   * Fetch the currently-open session name without going through the verification
+   * gate or recording it as a verification (used only to enrich error messages).
+   */
+  private async peekSessionName(): Promise<string> {
+    try {
+      const response = await this.rawSend(CommandId.GetSessionName, {});
+      return response?.response_body?.session_name ?? '';
+    } catch {
+      return '';
+    }
+  }
+
+  /**
+   * Record the open session's identity from a successful session query and treat
+   * it as the caller having re-verified the session, clearing the write block.
+   */
+  private recordSessionIdentity(commandId: number, response: any): void {
+    if (commandId === CommandId.GetSessionName) {
+      const name = response?.response_body?.session_name;
+      if (typeof name === 'string') {
+        this.lastKnownSessionName = name;
+        this.sessionUnverified = false;
+      }
+    }
+  }
+
+  /**
+   * Perform a single gRPC request without any connect/permission/recovery logic.
+   * Callers are expected to have already ensured readiness and checked permissions.
+   */
+  private rawSend(commandId: number, requestBody: any = {}, skipSessionId: boolean = false): Promise<any> {
     return new Promise((resolve, reject) => {
       const header: any = {
         command: commandId,  // Note: field is called 'command', not 'command_id'
@@ -193,12 +359,31 @@ export class PTSLClient {
   }
 
   /**
+   * Whether an error means Pro Tools is unreachable at the transport level
+   * (process closed or PTSL server not listening yet).
+   */
+  private isConnectionError(error: any): boolean {
+    const message = String(error?.message ?? error);
+    return /UNAVAILABLE|ECONNREFUSED|No connection established/i.test(message);
+  }
+
+  /**
+   * Whether an error means Pro Tools is reachable but rejected our session id
+   * (e.g. it was restarted and the id belongs to the previous instance), so
+   * re-registering and retrying once is worthwhile.
+   */
+  private isStaleSessionError(error: any): boolean {
+    const message = String(error?.message ?? error);
+    return /SessionIdParseError/i.test(message);
+  }
+
+  /**
    * Send a streaming request to Pro Tools
    */
   async *sendStreamingRequest(commandId: number, requestBody: any = {}): AsyncIterableIterator<any> {
-    if (!this.connected) {
-      throw new Error('Not connected to PTSL server. Call connect() first.');
-    }
+    // Lazily connect/register on first use so streaming tools work even if the
+    // MCP server started before Pro Tools was running.
+    await this.ensureReady();
 
     // Check permissions for this command
     this.checkCommandPermission(commandId, requestBody);
