@@ -30,11 +30,22 @@ export enum CommandId {
   GetTrackList = 3,
   CreateNewTracks = 72,
   SelectTracksByName = 73,
+  DeleteTracks = 157,
+
+  // Routing / Signal Paths
+  CreateSignalPath = 146,
+  DeleteSignalPaths = 164,
+  SetTrackMainOutputAssignments = 147,
+  ClearTrackMainOutputAssignments = 161,
+  GetTrackMainOutputAssignments = 165,
 
   // Track Properties
   SetTrackMuteState = 85,
   SetTrackSoloState = 86,
   SetTrackRecordEnableState = 88,
+  SetTrackColor = 153,
+  SetTrackHeight = 160,
+  GetColorPalette = 156,
 
   // Transport
   SetPlaybackMode = 32,
@@ -122,6 +133,11 @@ export const COMMAND_PERMISSION_GROUPS = new Map<number, PermissionGroup>([
 
   // Track structure
   [CommandId.CreateNewTracks, PermissionGroup.TRACK_STRUCTURE],
+  [CommandId.DeleteTracks, PermissionGroup.TRACK_STRUCTURE],
+  [CommandId.CreateSignalPath, PermissionGroup.TRACK_STRUCTURE],
+  [CommandId.DeleteSignalPaths, PermissionGroup.TRACK_STRUCTURE],
+  [CommandId.SetTrackMainOutputAssignments, PermissionGroup.TRACK_STRUCTURE],
+  [CommandId.ClearTrackMainOutputAssignments, PermissionGroup.TRACK_STRUCTURE],
 
   // Session operations
   [CommandId.CreateSession, PermissionGroup.SESSION],
@@ -174,10 +190,14 @@ export const READ_ONLY_COMMANDS = new Set<number>([
   CommandId.GetTrackPlaylists,
   CommandId.GetPlaylistElements,
   CommandId.GetFileLocation,
+  CommandId.GetTrackMainOutputAssignments,
   CommandId.Copy,
   CommandId.GetMemoryLocations,
   CommandId.SetTrackMuteState,
   CommandId.SetTrackSoloState,
+  CommandId.SetTrackColor,
+  CommandId.SetTrackHeight,
+  CommandId.GetColorPalette,
   CommandId.SetTimelineSelection,
   CommandId.SetEditTool,
   CommandId.SetPlaybackMode,
