@@ -151,6 +151,11 @@ Markers can be placed on:
 - **ImportAudioToClipList**: Import audio files into the clip list only
 - **CreateAudioClips**, **SpotClipsByID**, **Spot**: Create clips and place them on tracks
 
+Clip names:
+- CreateAudioClips refuses a clip name ending in a space, \`.\` or \`-\` followed by a speaker channel label, in any case, for mono and stereo clips alike: \`Invalid clip name 'Piano Front R', consider using 'Piano Front'; No audio clips were created.\` The whole request fails.
+- Refused labels: \`L R C S M Ls Rs LFE Lc Rc Cs Lss Rss Lsr Rsr Lw Rw Lf Ltf Rtf Ltm Rtm Ltr Rtr Lts Rts\`. Accepted: the same labels after \`_\` (\`Front_R\`) or with no separator, and \`Lt\`, \`Rt\`, \`Left\`, \`Right\`, \`Sl\`, \`Sr\`, \`X\`, \`Y\`, \`Z\`, \`W\`, \`A\`, \`B\`, digits and \`(R)\`. Pro Tools reserves the pattern for a multichannel clip's channel names (\`Name.L\`). Track names are not affected.
+- \`ptsl_command\` renames such clips before sending (\`Piano Front R\` → \`Piano Front_R\`) and reports it.
+
 Clip colours:
 - SpotClipsByID colours the placed clip with \`clip_instance_attributes.color_index\`. Like SetTrackColor it is **1-based**, and \`0\` is rejected.
 - The matching palette is \`CPTarget_ClipInstances\`, not \`CPTarget_Clips\` (a different target). In 2026.4 it is the same 69 colours as \`CPTarget_Tracks\`.

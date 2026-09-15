@@ -66,6 +66,22 @@ const NON_CREATABLE_TRACK_TYPES = new Set(['TType_Tempo', 'TType_Meter', 'TType_
 
 const MIDI_FILE = /\.midi?$/i;
 
+/**
+ * Clip names CreateAudioClips refuses ("Invalid clip name 'Piano Front R',
+ * consider using 'Piano Front'"): a space, `.` or `-` followed by a speaker
+ * channel label at the end, in any case. Pro Tools reserves the pattern for
+ * naming a multichannel clip's channels (`Name.L`). The same labels after `_`
+ * or with no separator are accepted, as are Lt, Rt, Left, Right, Sl, Sr, X, Y,
+ * Z, W, A, B, digits and `(R)`. Measured on Pro Tools 2026.4.
+ */
+const RESERVED_CLIP_NAME_SUFFIX = new RegExp(
+  `[ .-](${[
+    'L', 'R', 'C', 'S', 'M', 'Ls', 'Rs', 'LFE', 'Lc', 'Rc', 'Cs', 'Lss', 'Rss', 'Lsr', 'Rsr',
+    'Lw', 'Rw', 'Lf', 'Ltf', 'Rtf', 'Ltm', 'Rtm', 'Ltr', 'Rtr', 'Lts', 'Rts',
+  ].join('|')})$`,
+  'i'
+);
+
 function normalize(name: string): string {
   return name.replace(/_/g, '').toLowerCase();
 }
@@ -248,6 +264,21 @@ export class ProtoSchema {
           'GetTrackList, and CreateNewTracks rejects them ("Unknown track type").'
         );
       }
+    }
+
+    if (commandName === 'CreateAudioClips' && Array.isArray(body.clip_list)) {
+      body.clip_list = body.clip_list.map((entry: any, i: number) => {
+        const name = entry?.name;
+        if (typeof name !== 'string' || !RESERVED_CLIP_NAME_SUFFIX.test(name)) {
+          return entry;
+        }
+        const renamed = name.replace(RESERVED_CLIP_NAME_SUFFIX, (match) => `_${match.slice(1)}`);
+        result.notes.push(
+          `\`clip_list[${i}].name\`: renamed "${name}" to "${renamed}". Pro Tools refuses clip names ending in a space, ` +
+          '"." or "-" followed by a channel label (it reserves that pattern for multichannel channel names); the same label after "_" is accepted.'
+        );
+        return { ...entry, name: renamed };
+      });
     }
 
     if (commandName === 'SpotClipsByID' && body.clip_instance_attributes?.color_index !== undefined) {
