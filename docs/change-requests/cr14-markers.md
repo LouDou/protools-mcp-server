@@ -1,6 +1,6 @@
 # CR14 — Markers: what works, and two traps
 
-**Status:** Open.
+**Status:** Implemented in `b634491`.
 
 **Severity: medium.** Measured live on Pro Tools 2026.4.
 

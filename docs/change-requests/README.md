@@ -22,5 +22,5 @@ playlists, fades, colours, markers, locks and long runs).
 | [CR11](cr11-long-run-degradation.md) | Pro Tools degrades over long heavy runs, and says so in errors | Implemented in `3e51347` |
 | [CR12](cr12-playlists.md) | Notes on playlists | Implemented in `3e51347` |
 | [CR13](cr13-clip-name-suffixes.md) | Clip names ending in a channel label are refused | Implemented in `5925c42` |
-| [CR14](cr14-markers.md) | Markers: what works, and two traps | Open |
-| [CR15](cr15-clip-locks.md) | Clip locks: set only when spotting, and an edit lock blocks fades silently | Open |
+| [CR14](cr14-markers.md) | Markers: what works, and two traps | Implemented in `b634491` |
+| [CR15](cr15-clip-locks.md) | Clip locks: set only when spotting, and an edit lock blocks fades silently | Implemented in `b634491` |

@@ -1,6 +1,6 @@
 # CR15 — Clip locks: set only when spotting, and an edit lock blocks fades silently
 
-**Status:** Open.
+**Status:** Implemented in `b634491`.
 
 **Severity: medium.**
 
