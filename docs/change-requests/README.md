@@ -1,0 +1,26 @@
+# Change requests
+
+Findings from building an external PTSL client that also apply to this
+server. One file per request.
+
+Everything was tested live against **Pro Tools 2026.4.0** with the 2026.04 SDK
+proto. CR1–CR5 came first; CR6 onward came from the full conversion (comps on
+playlists, fades, colours, markers, locks and long runs).
+
+| CR | Title | Status |
+| --- | --- | --- |
+| [CR1](cr01-folder-tracks.md) | Folder tracks: children can be created, and the obvious way is wrong | Implemented in `efa5011` |
+| [CR2](cr02-command-id-drift.md) | `CommandId` has drifted from the proto, and will keep drifting | Implemented in `efa5011` |
+| [CR3](cr03-enum-families.md) | Enum-name confusion goes well beyond track types | Implemented in `efa5011` |
+| [CR4](cr04-probing-pitfalls.md) | Two behaviours worth documenting, because they make probing misleading | Implemented in `efa5011` |
+| [CR5](cr05-smaller-notes.md) | Smaller notes | Implemented in `efa5011` |
+| [CR6](cr06-rename-track.md) | Renaming a track works, and it renames the playlist too | Implemented in `3e51347` |
+| [CR7](cr07-orphan-playlists.md) | `delete_tracks` leaves orphan playlists that keep their names | Implemented in `3e51347` |
+| [CR8](cr08-fade-selection.md) | Fades land on the wrong track unless edit and track selection are linked | Implemented in `3e51347` |
+| [CR9](cr09-clip-colours.md) | Clip colours, and a palette target the tool cannot ask for | Implemented in `3e51347` |
+| [CR10](cr10-session-path-separators.md) | Opening a session with forward slashes breaks saving later | Implemented in `3e51347` |
+| [CR11](cr11-long-run-degradation.md) | Pro Tools degrades over long heavy runs, and says so in errors | Implemented in `3e51347` |
+| [CR12](cr12-playlists.md) | Notes on playlists | Implemented in `3e51347` |
+| [CR13](cr13-clip-name-suffixes.md) | Clip names ending in a channel label are refused | Implemented in `5925c42` |
+| [CR14](cr14-markers.md) | Markers: what works, and two traps | Open |
+| [CR15](cr15-clip-locks.md) | Clip locks: set only when spotting, and an edit lock blocks fades silently | Open |
