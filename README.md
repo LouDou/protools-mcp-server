@@ -401,7 +401,9 @@ The MCP server provides 36 tools across multiple categories:
 - **set_track_mute** - Mute/unmute tracks
 - **set_track_solo** - Solo/unsolo tracks
 - **create_track** - Create a track, optionally inside a folder (`parent_folder`)
-- **delete_tracks**, **set_track_color**, **set_track_height**, **route_track_output** - Track structure and appearance
+- **rename_track** - Rename a track (and its target playlist)
+- **delete_tracks** - Delete tracks, optionally discarding alternate playlists so their names can be reused
+- **set_track_color**, **set_track_height**, **route_track_output** - Track appearance and routing
 
 ### Timeline & Clips
 - **refresh_pro_tools_index** - Sync timeline cache with Pro Tools session
@@ -425,6 +427,7 @@ The MCP server provides 36 tools across multiple categories:
 - **copy** - Copy selected audio
 - **paste** - Paste from clipboard
 - **clear** - Clear/delete selected audio
+- **create_fade** - Fade in, fade out or crossfade on specific tracks (requires `editing`)
 - **undo** - Undo last operation
 - **redo** - Redo last undone operation
 

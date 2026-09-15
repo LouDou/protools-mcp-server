@@ -121,13 +121,44 @@ export const trackTools = [
     },
   },
   {
+    name: 'rename_track',
+    description:
+      'Rename a track. This also renames the track\'s target playlist: a track is named after its target playlist, so they are one operation. ' +
+      'Track names are not stable (creating a playlist on "Vox" renames the track to "Vox.01"); track ids from get_track_list survive renames. ' +
+      'The reply reports the name Pro Tools actually applied.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        current_name: { type: 'string', description: 'Current track name' },
+        track_id: { type: 'string', description: 'Track id (alternative to current_name; stable across renames)' },
+        new_name: { type: 'string', description: 'New name for the track and its target playlist' },
+      },
+      required: ['new_name'],
+    },
+  },
+  {
     name: 'delete_tracks',
-    description: 'Delete tracks by name (or by id).',
+    description:
+      'Delete tracks by name (or by id). By default Pro Tools KEEPS the deleted tracks\' alternate playlists, and those orphan playlists keep their names: ' +
+      'delete "Lead Vocal" (with alternates), create "Lead Vocal" again, and Pro Tools names it "Lead Vocal 1" without saying so. ' +
+      'Set keep_alternate_playlists: false when the name will be reused.',
     inputSchema: {
       type: 'object',
       properties: {
         track_names: { type: 'array', items: { type: 'string' }, description: 'Track names to delete' },
         track_ids: { type: 'array', items: { type: 'string' }, description: 'Track ids to delete (alternative to names)' },
+        keep_alternate_playlists: {
+          type: 'boolean',
+          description: 'Keep the tracks\' alternate playlists (default: true, Pro Tools\' own default). Kept playlists block their names from reuse.',
+        },
+        keep_folder_members: {
+          type: 'boolean',
+          description: 'When deleting a folder, keep its member tracks (default: true, the non-destructive choice).',
+        },
+        coalesce_automation: {
+          type: 'boolean',
+          description: 'Coalesce automation when deleting (default: false).',
+        },
       },
     },
   },
@@ -154,14 +185,15 @@ export const trackTools = [
   {
     name: 'get_color_palette',
     description:
-      'Get the track color palette as parsed entries: { color_index (1-based, ready for set_track_color), palette_index (0-based), hex (#AARRGGBB), rgb, hue }. Note the palette is a hue wheel starting in violet — do NOT assume index 0 is red.',
+      'Get a color palette as parsed entries: { color_index (1-based, ready for set_track_color), palette_index (0-based), hex (#AARRGGBB), rgb, hue }. Note the palette is a hue wheel starting in violet — do NOT assume index 0 is red.',
     inputSchema: {
       type: 'object',
       properties: {
         target: {
           type: 'string',
-          description: 'Palette target. Defaults to CPTarget_Tracks.',
-          enum: ['CPTarget_Tracks', 'CPTarget_Clips', 'CPTarget_Markers'],
+          description:
+            'Palette target. Defaults to CPTarget_Tracks. Clips placed on the timeline (SpotClipsByID clip_instance_attributes.color_index, also 1-based) use CPTarget_ClipInstances; CPTarget_Clips is a different target.',
+          enum: ['CPTarget_Tracks', 'CPTarget_ClipInstances', 'CPTarget_Clips', 'CPTarget_Groups', 'CPTarget_Markers'],
         },
       },
     },
@@ -216,8 +248,10 @@ export async function handleTrackTool(
       return await setTrackSolo(client, args.track_names, args.solo);
     case 'create_track':
       return await createTrack(client, args);
+    case 'rename_track':
+      return await renameTrack(client, args);
     case 'delete_tracks':
-      return await deleteTracks(client, args.track_names, args.track_ids);
+      return await deleteTracks(client, args);
     case 'set_track_color':
       return await setTrackColor(client, args.track_names, args.color_index, args.color);
     case 'get_color_palette':
@@ -260,9 +294,11 @@ async function getTrackList(client: PTSLClient) {
     const trackSummary = tracks.map((track: any) => {
       return `• **${track.name}** (${track.type}, ${track.format})\n` +
              `  - Index: ${track.index}\n` +
+             (track.id ? `  - Id: ${track.id}\n` : '') +
+             (track.parent_folder_name ? `  - Parent folder: ${track.parent_folder_name}\n` : '') +
              `  - Muted: ${track.track_attributes?.is_muted ? 'Yes' : 'No'}\n` +
              `  - Soloed: ${track.track_attributes?.is_soloed ? 'Yes' : 'No'}\n` +
-             `  - Selected: ${track.track_attributes?.is_selected !== 'None' ? 'Yes' : 'No'}\n` +
+             `  - Selected: ${/None$/.test(String(track.track_attributes?.is_selected ?? 'None')) ? 'No' : 'Yes'}\n` +
              `  - Has Clips: ${track.track_attributes?.contains_clips ? 'Yes' : 'No'}`;
     }).join('\n\n');
 
@@ -270,7 +306,7 @@ async function getTrackList(client: PTSLClient) {
       content: [
         {
           type: 'text',
-          text: `**Track List** (${tracks.length} tracks)\n\n${trackSummary}`,
+          text: `**Track List** (${tracks.length} tracks)\n\nTrack ids survive renames; names do not.\n\n${trackSummary}`,
         },
       ],
     };
@@ -534,13 +570,24 @@ async function createTrack(client: PTSLClient, args: any) {
     }
 
     const created: string[] = response.response_body?.created_track_names || [args.track_name];
-    const lines = [`Created ${body.track_type} track: ${created.join(', ')}`];
+    const createdIds: string[] = response.response_body?.created_track_ids || [];
+    const lines = [`Created ${body.track_type} track: ${created.join(', ')}${createdIds.length ? ` (id ${createdIds.join(', ')})` : ''}`];
     lines.push(...notes.map((n) => `Note: ${n}`));
+
+    // Pro Tools renames silently when the name is taken, including by an orphan playlist.
+    if (created.length === 1 && created[0] !== body.track_name) {
+      lines.push(
+        `Note: the name "${body.track_name}" was not available, so Pro Tools named the track "${created[0]}". ` +
+        'The name may be held by another track or by an alternate playlist kept from a deleted track ' +
+        '(delete_tracks with keep_alternate_playlists: false avoids that). Address the track as ' +
+        `"${created[0]}"${createdIds.length ? ' or by its id' : ''}.`
+      );
+    }
 
     // A Completed status does not prove nesting; only parent_folder_name does.
     if (anchorName) {
       const tracks = await fetchTracks(client);
-      const createdTrack = tracks.find((t) => created.includes(t.name));
+      const createdTrack = tracks.find((t) => (createdIds.length ? createdIds.includes(t.id) : created.includes(t.name)));
       const actualParent = createdTrack?.parent_folder_name || '';
       if (!createdTrack) {
         lines.push('Could not find the new track in the track list to verify its placement.');
@@ -565,8 +612,67 @@ async function createTrack(client: PTSLClient, args: any) {
   }
 }
 
-async function deleteTracks(client: PTSLClient, trackNames?: string[], trackIds?: string[]) {
+async function renameTrack(client: PTSLClient, args: any) {
   try {
+    const fail = (text: string) => ({ content: [{ type: 'text', text }], isError: true });
+    if (!args.new_name) {
+      return fail('Provide new_name.');
+    }
+    if (!args.current_name && !args.track_id) {
+      return fail('Provide current_name or track_id.');
+    }
+
+    // Resolve the track's id first, so it can be found again after the rename.
+    const tracks = await fetchTracks(client);
+    const matches = args.track_id
+      ? tracks.filter((t) => t.id === args.track_id)
+      : tracks.filter((t) => t.name === args.current_name);
+    if (matches.length === 0) {
+      return fail(args.track_id ? `No track has id ${args.track_id}.` : `No track named "${args.current_name}" exists.`);
+    }
+    if (matches.length > 1) {
+      return fail(`${matches.length} tracks are named "${args.current_name}". Pass track_id to choose one.`);
+    }
+    const track = matches[0];
+
+    // current_name is the form verified live; the name was checked to be unique above.
+    const response = await client.sendRequest(CommandId.RenameTargetTrack, {
+      current_name: track.name,
+      new_name: args.new_name,
+    });
+    if (response.header?.status === 'Failed') {
+      return ptslError(`Failed to rename track "${track.name}"`, response);
+    }
+
+    const renamed = track.id ? (await fetchTracks(client)).find((t) => t.id === track.id) : undefined;
+    const lines = [`Renamed track "${track.name}" to "${renamed?.name ?? args.new_name}". Its target playlist was renamed with it.`];
+    if (renamed && renamed.name !== args.new_name) {
+      lines.push(`Note: Pro Tools applied "${renamed.name}", not "${args.new_name}" (the requested name was not available).`);
+    }
+
+    try {
+      const playlists = await client.sendRequest(CommandId.GetTrackPlaylists, track.id ? { track_id: track.id } : { track_name: renamed?.name ?? args.new_name });
+      const target = (playlists.response_body?.playlists || []).find((p: any) => p.is_target);
+      if (target) {
+        lines.push(`Target playlist is now "${target.playlist_name}".`);
+      }
+    } catch {
+      // The rename succeeded; the playlist report is informational only.
+    }
+    if (track.id) {
+      lines.push(`Track id (stable across renames): ${track.id}`);
+    }
+
+    return { content: [{ type: 'text', text: lines.join('\n') }] };
+  } catch (error) {
+    return { content: [{ type: 'text', text: `Error renaming track: ${error}` }], isError: true };
+  }
+}
+
+async function deleteTracks(client: PTSLClient, args: any) {
+  try {
+    const trackNames: string[] | undefined = args.track_names;
+    const trackIds: string[] | undefined = args.track_ids;
     if ((!trackNames || trackNames.length === 0) && (!trackIds || trackIds.length === 0)) {
       return { content: [{ type: 'text', text: 'Provide track_names or track_ids to delete.' }], isError: true };
     }
@@ -574,12 +680,38 @@ async function deleteTracks(client: PTSLClient, trackNames?: string[], trackIds?
     if (trackNames?.length) requestBody.track_names = trackNames;
     if (trackIds?.length) requestBody.track_ids = trackIds;
 
+    // Proto3 booleans default to false, so once the options object is sent every
+    // flag must be explicit; unspecified ones take the non-destructive value.
+    const optionGiven = ['keep_alternate_playlists', 'keep_folder_members', 'coalesce_automation'].some(
+      (k) => typeof args[k] === 'boolean'
+    );
+    if (optionGiven) {
+      requestBody.delete_track_behavior_options = {
+        keep_folder_members: args.keep_folder_members ?? true,
+        keep_alternate_playlists: args.keep_alternate_playlists ?? true,
+        coalesce_automation: args.coalesce_automation ?? false,
+      };
+    }
+
     const response = await client.sendRequest(CommandId.DeleteTracks, requestBody);
     if (response.header?.status === 'Failed') {
       return ptslError('Failed to delete tracks', response);
     }
-    const what = trackNames?.length ? trackNames.join(', ') : (trackIds || []).join(', ');
-    return { content: [{ type: 'text', text: `Deleted track(s): ${what}` }] };
+
+    const requested = trackNames?.length ? trackNames : trackIds || [];
+    const lines = [`Deleted track(s): ${requested.join(', ')}`];
+    const successCount = response.response_body?.success_count;
+    if (typeof successCount === 'number' && successCount !== requested.length) {
+      lines.push(`Note: Pro Tools reports ${successCount} of ${requested.length} deleted.`);
+    }
+    const keptPlaylists = requestBody.delete_track_behavior_options?.keep_alternate_playlists ?? true;
+    if (keptPlaylists) {
+      lines.push(
+        'Alternate playlists were kept, and they keep their names: creating a track with one of these names again ' +
+        'may get a different name (e.g. "Name 1"). Use keep_alternate_playlists: false if the names will be reused.'
+      );
+    }
+    return { content: [{ type: 'text', text: lines.join('\n') }] };
   } catch (error) {
     return { content: [{ type: 'text', text: `Error deleting tracks: ${error}` }], isError: true };
   }

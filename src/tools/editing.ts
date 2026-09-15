@@ -1,5 +1,5 @@
 import { PTSLClient } from '../grpc/client.js';
-import { CommandId } from '../grpc/commands.js';
+import { CommandId, PermissionGroup } from '../grpc/commands.js';
 
 /**
  * Editing operation MCP tools
@@ -74,6 +74,37 @@ export const editingTools = [
     },
   },
   {
+    name: 'create_fade',
+    description:
+      'Create a fade in, fade out or crossfade on specific tracks over a sample range, using a fade preset. ' +
+      'Fades follow the EDIT selection, not the track selection, so with "Link Track and Edit Selection" off a plain select-then-fade lands on whatever track was last edited while reporting success. ' +
+      'This tool turns that link on, selects exactly these tracks, sets the range, creates the fade, and restores your link setting. ' +
+      'For fade_in/fade_out on a butted edit it starts the selection one sample inside the clip, which gives a plain fade instead of a crossfade. ' +
+      'Verify the result with get_session_info_text.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        track_names: { type: 'array', items: { type: 'string' }, description: 'Tracks to fade' },
+        kind: {
+          type: 'string',
+          enum: ['fade_in', 'fade_out', 'crossfade'],
+          description: 'fade_in: start is the clip start. fade_out: end is the clip end. crossfade: the range spans the edit.',
+        },
+        start: { type: 'string', description: 'Range start, in samples' },
+        end: { type: 'string', description: 'Range end, in samples' },
+        fade_preset_name: {
+          type: 'string',
+          description: 'Fade preset to apply. Omit to use the settings last used in the Fades dialog.',
+        },
+        auto_adjust_bounds: {
+          type: 'boolean',
+          description: 'Let Pro Tools adjust the fade bounds to the clip (default: true). Keeps a one-sample offset fade at full length.',
+        },
+      },
+      required: ['track_names', 'kind', 'start', 'end'],
+    },
+  },
+  {
     name: 'undo',
     description: 'Undo the last editing operation',
     inputSchema: {
@@ -109,6 +140,8 @@ export async function handleEditingTool(
       return await performEdit(client, CommandId.Paste, 'Paste');
     case 'clear':
       return await performEdit(client, CommandId.Clear, 'Clear');
+    case 'create_fade':
+      return await createFade(client, args);
     case 'undo':
       return await performEdit(client, CommandId.Undo, 'Undo');
     case 'redo':
@@ -230,6 +263,122 @@ async function getTimelineSelection(client: PTSLClient, locationType: string) {
       isError: true,
     };
   }
+}
+
+/** Send a request and throw if Pro Tools reports failure, labelled with the step. */
+async function sendStep(client: PTSLClient, step: string, commandId: number, body: any = {}): Promise<any> {
+  const response = await client.sendRequest(commandId, body);
+  if (response.header?.status === 'Failed') {
+    let messages = 'Unknown error';
+    try {
+      const errorData = JSON.parse(response.response_error_json || '{}');
+      messages = errorData.errors?.map((e: any) => e.command_error_message).join(', ') || messages;
+    } catch {
+      /* keep default */
+    }
+    throw new Error(`${step} failed: ${messages}`);
+  }
+  return response;
+}
+
+/**
+ * Fade creation over PTSL, made reliable:
+ * 1. Link track and edit selection (restored afterwards), because
+ *    CreateFadesBasedOnPreset acts on the edit selection.
+ * 2. Replace the track selection with exactly the requested tracks.
+ * 3. Select the range (one sample inside a butted edit for a plain fade), then fade.
+ */
+async function createFade(client: PTSLClient, args: any) {
+  const fail = (text: string) => ({ content: [{ type: 'text', text }], isError: true });
+
+  const trackNames: string[] = args.track_names || [];
+  if (trackNames.length === 0) {
+    return fail('Provide track_names.');
+  }
+  if (!['fade_in', 'fade_out', 'crossfade'].includes(args.kind)) {
+    return fail('kind must be fade_in, fade_out or crossfade.');
+  }
+  const isSamples = (v: unknown) => /^\d+$/.test(String(v ?? '').trim());
+  if (!isSamples(args.start) || !isSamples(args.end)) {
+    return fail('start and end must be whole sample positions (e.g. "48000").');
+  }
+  let inTime = BigInt(String(args.start).trim());
+  let outTime = BigInt(String(args.end).trim());
+  if (args.kind === 'fade_in') inTime += 1n;
+  if (args.kind === 'fade_out') outTime -= 1n;
+  if (outTime <= inTime) {
+    return fail(`The range ${args.start}–${args.end} is too short for a ${args.kind}.`);
+  }
+
+  // Fail before touching the user's selection or options if the fade itself would be refused.
+  if (!client.isPermissionGroupAllowed(PermissionGroup.EDITING)) {
+    return fail(
+      "Permission denied: creating fades requires the 'editing' permission group. " +
+      'Set ALLOW_WRITES=editing (or add it to the existing list) to enable it.'
+    );
+  }
+
+  let originalOptions: any = null;
+  let linkChanged = false;
+  const lines: string[] = [];
+  try {
+    const optionsResponse = await sendStep(client, 'GetEditModeOptions', CommandId.GetEditModeOptions);
+    originalOptions = optionsResponse.response_body?.edit_mode_options;
+    if (!originalOptions || typeof originalOptions !== 'object') {
+      return fail('Could not read the edit mode options, so the track/edit selection link cannot be set safely. No fade was created.');
+    }
+    if (!originalOptions.link_track_and_edit_selection) {
+      // Send the full options object: omitted booleans would be reset to false.
+      await sendStep(client, 'SetEditModeOptions', CommandId.SetEditModeOptions, {
+        edit_mode_options: { ...originalOptions, link_track_and_edit_selection: true },
+      });
+      linkChanged = true;
+    }
+
+    await sendStep(client, 'SelectTracksByName', CommandId.SelectTracksByName, {
+      track_names: trackNames,
+      selection_mode: 'SMode_Replace',
+    });
+    await sendStep(client, 'SetTimelineSelection', CommandId.SetTimelineSelection, {
+      in_time: inTime.toString(),
+      out_time: outTime.toString(),
+      location_type: 'TLType_Samples',
+    });
+
+    const fadeBody: any = { auto_adjust_bounds: args.auto_adjust_bounds ?? true };
+    if (args.fade_preset_name) {
+      fadeBody.fade_preset_name = args.fade_preset_name;
+    }
+    await sendStep(client, 'CreateFadesBasedOnPreset', CommandId.CreateFadesBasedOnPreset, fadeBody);
+
+    lines.push(
+      `Created ${args.kind.replace('_', ' ')} on ${trackNames.join(', ')} over samples ${inTime}–${outTime}` +
+      `${args.fade_preset_name ? ` with preset "${args.fade_preset_name}"` : ' with the last-used fade settings'}.`
+    );
+    if (inTime.toString() !== String(args.start).trim() || outTime.toString() !== String(args.end).trim()) {
+      lines.push('The selection was offset by one sample from the requested edge, so a butted edit gets a plain fade rather than a crossfade.');
+    }
+    lines.push('Pro Tools reports success even when a fade lands elsewhere; check with get_session_info_text.');
+  } catch (error) {
+    lines.push(`Error creating fade: ${error}`);
+    return fail((await restoreLink(client, originalOptions, linkChanged, lines)).join('\n'));
+  }
+
+  return { content: [{ type: 'text', text: (await restoreLink(client, originalOptions, linkChanged, lines)).join('\n') }] };
+}
+
+/** Put the user's "Link Track and Edit Selection" setting back if create_fade changed it. */
+async function restoreLink(client: PTSLClient, originalOptions: any, linkChanged: boolean, lines: string[]): Promise<string[]> {
+  if (!linkChanged) {
+    return lines;
+  }
+  try {
+    await sendStep(client, 'SetEditModeOptions', CommandId.SetEditModeOptions, { edit_mode_options: originalOptions });
+    lines.push('Restored "Link Track and Edit Selection" to off.');
+  } catch (error) {
+    lines.push(`Warning: could not restore "Link Track and Edit Selection" to off (${error}). It is still on.`);
+  }
+  return lines;
 }
 
 /**

@@ -42,6 +42,7 @@ export enum CommandId {
   CreateNewTracks = 72,
   SelectTracksByName = 73,
   DeleteTracks = 157,
+  RenameTargetTrack = 8,
 
   // Routing / Signal Paths
   CreateSignalPath = 146,
@@ -79,6 +80,9 @@ export enum CommandId {
   GetEditMode = 74,
   GetEditTool = 76,
   SetEditTool = 77,
+  GetEditModeOptions = 79,
+  SetEditModeOptions = 80,
+  CreateFadesBasedOnPreset = 7,
 
   // Timeline
   SetTimelineSelection = 81,

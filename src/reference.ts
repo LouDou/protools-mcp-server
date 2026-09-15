@@ -19,22 +19,20 @@ PTSL (Pro Tools Scripting Library) provides programmatic control over Pro Tools 
 
 ### Tracks
 - Audio, MIDI, or auxiliary tracks in the session
-- Each track has properties: name, type, mute state, solo state, record enable state
+- Each track has properties: id, name, type, mute state, solo state, record enable state
 - Tracks contain playlists
+- ⚠️ **Address tracks by id where you can, not by name.** Names change underneath you: a track is named after its target playlist, so renaming either renames both, and creating a playlist on \`PL Test\` renames the track to \`PL Test.01\`. Ids (\`id\` in GetTrackList, \`created_track_ids\` from CreateNewTracks) survive renames. Commands that take ids include DeleteTracks (\`track_ids\`), SetTrackColor (\`track_ids\`), SpotClipsByID (\`dst_track_id\`) and GetTrackPlaylists (\`track_id\`).
 
 ### Playlists
-- Each track has one or more playlists (lanes in Pro Tools UI)
-- Playlists contain playlist elements (clips/regions on the timeline)
-
-### Playlist Elements
-- Individual clips/regions on a track
-- Have timeline position (start_time, end_time)
-- Reference a clip with its own range (clip.start_point, clip.end_point)
+- A track has one or more playlists, but exactly **one target playlist** at a time. Playlists are *shown* in playlist lanes; that does not make them all active.
+- Only the target playlist appears in ExportSessionInfoAsText, and SpotClipsByID places clips on the target playlist, not the main one — so any playlist can be filled once it is the target.
+- GetTrackPlaylists lists a track's playlists, with \`is_target\` marking the target.
+- **PTSL cannot create or select a playlist**; no command does it. The workaround used in practice: bind Pro Tools' "New playlist on selected tracks" to an unmodified key (e.g. \`\\\`) and send that keystroke. Pro Tools ignores injected modifier chords, so the binding must have no modifier. With one track selected Pro Tools shows a name prompt; with several it does not.
 
 ### Clips
 - Audio or MIDI files imported into the session
 - Appear in the clip list
-- Can be referenced by playlist elements on tracks
+- Placed on a track's target playlist as clip instances
 
 ## Available Commands
 
@@ -51,6 +49,8 @@ Use the \`ptsl_command\` tool with these command names. This is a curated select
 - **SaveSession**: Save the current session
 - **SaveSessionAs**: Save session to a new location
 
+⚠️ On Windows, give session paths with **backslashes**. Pro Tools keeps the separators a session was opened with, and a session opened as \`E:/Sessions/X/X.ptx\` later fails SaveSessionAs (\`Cmn_CancelException\`) and Auto Backup (a modal about a mixed-separator backup path). This server converts drive-letter and UNC paths to backslashes in OpenSession \`session_path\`, SaveSessionAs \`session_location\` and CreateSession \`session_location\`/\`path_to_aaf\` before sending.
+
 ### Session Properties
 - **GetSessionName**: Get the current session name
 - **GetSessionPath**: Get the current session file path
@@ -59,8 +59,9 @@ Use the \`ptsl_command\` tool with these command names. This is a curated select
 ### Track Operations
 - **GetTrackList**: Get all tracks in the session
 - **CreateNewTracks**: Create new tracks (see Enum Reference below for required fields)
-- **DeleteTracks**: Delete tracks by name or ID
-- **SelectTracksByName**: Select tracks by name
+- **DeleteTracks**: Delete tracks by name or ID. ⚠️ Keeps the tracks' alternate playlists by default, and those orphan playlists keep their names: delete \`Lead Vocal\`, create \`Lead Vocal\` again, and Pro Tools names it \`Lead Vocal 1\` without saying so. Pass \`delete_track_behavior_options: { keep_folder_members, keep_alternate_playlists: false, coalesce_automation }\` when names will be reused — all three flags, since omitted booleans become false (and \`keep_folder_members: false\` deletes a folder's members). CreateNewTracks returns \`created_track_names\`; compare it with the name you asked for.
+- **RenameTargetTrack**: Rename a track — and with it the track's target playlist, which is the same operation. \`{ "current_name": "Vox.03", "new_name": "Vox" }\`. The \`rename_track\` tool reports the resulting playlist name.
+- **SelectTracksByName**: Select tracks by name. Pass \`selection_mode: "SMode_Replace"\` explicitly when the selection must be exactly these tracks.
 
 ### Routing / Signal Paths
 - **CreateSignalPath**: Create a bus or renderer signal path. ⚠️ As of Pro Tools 2025.10, \`SPType_Bus\` returns "not yet implemented" — busses must be created manually in I/O Setup.
@@ -112,8 +113,17 @@ Commands:
 - **GetTimelineSelection**: Get current timeline selection
 - **Undo**: Undo last operation
 - **Redo**: Redo last undone operation
+- **CreateFadesBasedOnPreset**: Create fades from a preset on the edit selection
 
 **Note:** These are PUBLIC API commands that work without private API access!
+
+### Fades follow the edit selection, not the track selection
+CreateFadesBasedOnPreset acts on the **edit** selection; SelectTracksByName changes the **track** selection. With Pro Tools' "Link Track and Edit Selection" off, the right tracks highlight but the fade goes wherever the edit selection last was — in testing, one track's fades never appeared and turned up as stray crossfades on another track, with every call returning \`Completed\`. The reliable sequence (the \`create_fade\` tool does all of it):
+1. GetEditModeOptions, then SetEditModeOptions with \`link_track_and_edit_selection: true\`. Send the **whole** \`edit_mode_options\` object — omitted booleans become false. Restore the user's value afterwards.
+2. SelectTracksByName with \`selection_mode: "SMode_Replace"\`.
+3. SetTimelineSelection over the range, then CreateFadesBasedOnPreset.
+
+**A butted edit needs the selection one sample off it.** A selection starting exactly on the edit between two clips makes a crossfade (or nothing) rather than a fade in on the second clip. Select from \`start + 1\` for a fade in and to \`end - 1\` for a fade out; with \`auto_adjust_bounds: true\` the fade still covers the full length.
 
 ### Memory Locations / Markers
 Memory locations include markers (time points) and selections (time ranges):
@@ -140,6 +150,11 @@ Markers can be placed on:
 - **Import**: Import a session or audio files
 - **ImportAudioToClipList**: Import audio files into the clip list only
 - **CreateAudioClips**, **SpotClipsByID**, **Spot**: Create clips and place them on tracks
+
+Clip colours:
+- SpotClipsByID colours the placed clip with \`clip_instance_attributes.color_index\`. Like SetTrackColor it is **1-based**, and \`0\` is rejected.
+- The matching palette is \`CPTarget_ClipInstances\`, not \`CPTarget_Clips\` (a different target). In 2026.4 it is the same 69 colours as \`CPTarget_Tracks\`.
+- **A clip's colour cannot be read back** over PTSL: it is not in ExportSessionInfoAsText and no getter returns it. Do not claim to have verified clip colours.
 
 ### Export
 - **ExportClipsAsFiles**: Export clips as audio files
@@ -330,6 +345,9 @@ A wrong enum name fails with a bare "is invalid" that does not say which enum wa
 - **File existence is checked before file format.** \`Import\` of a path that does not exist fails with "The system cannot find the file specified" whatever the extension, so probing which formats are accepted needs real files.
 - **There is no MIDI import.** \`Import\` only has \`IType_Session\` and \`IType_Audio\`; feeding it a \`.mid\` file makes Pro Tools assert and open a modal dialog. \`ptsl_command\` refuses \`.mid\`/\`.midi\` paths.
 
+### Long, heavy runs degrade Pro Tools
+After several thousand PTSL calls, commands can start failing with messages containing \`access violation\` or \`Assertion in "...Cmn_Handle.h", line 98\`. These are not request errors: Pro Tools itself is in a bad state. The command may have partly or fully worked anyway (a DeleteTracks that reported the assertion had deleted every track), and everything after is unreliable. **Do not retry — restart Pro Tools**, then check the session state; a fresh Pro Tools runs the same work cleanly. This server reports these errors as a restart instruction.
+
 ### TrackFormat (\`track_format\`)
 - \`TFormat_Mono\`, \`TFormat_Stereo\`, \`TFormat_LCR\`, \`TFormat_LCRS\`, \`TFormat_Quad\`
 - \`TFormat_5_0\`, \`TFormat_5_1\`, \`TFormat_5_0_2\`, \`TFormat_5_1_2\`, \`TFormat_5_0_4\`, \`TFormat_5_1_4\`
@@ -458,6 +476,9 @@ For common operations, use the high-level tools (get_track_list, set_track_mute,
 PREFER these typed track tools over raw \`ptsl_command\` — their input schemas validate the enums so calls can't fail on a bad value, and \`set_track_color\` handles the index off-by-one and color-name lookup for you:
 - \`create_track\` — CreateNewTracks with schema-validated track_type/format/timebase (no more "Unknown track type: 0"), and \`parent_folder\` to create inside a folder.
 - \`get_session_info_text\` — the whole session as text, for verifying what is actually on the timeline.
+- \`rename_track\` — RenameTargetTrack, reporting the applied name and the renamed target playlist.
+- \`create_fade\` — fades on the right tracks regardless of the "Link Track and Edit Selection" setting.
+- \`delete_tracks\` — with \`keep_alternate_playlists\` to free names for reuse.
 - \`set_track_color\` — pass \`color_index\` (1-based, verbatim) OR \`color\` (curated name like "red"/"purple", or a hex). Named colors resolve to fixed, consistent palette indices.
 - \`get_color_palette\` — returns parsed entries with the ready-to-use \`color_index\`, RGB, and a hue label.
 - \`set_track_height\`, \`delete_tracks\`, \`route_track_output\` (get/assign/clear main output).

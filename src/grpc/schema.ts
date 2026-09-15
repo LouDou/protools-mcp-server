@@ -250,6 +250,16 @@ export class ProtoSchema {
       }
     }
 
+    if (commandName === 'SpotClipsByID' && body.clip_instance_attributes?.color_index !== undefined) {
+      const colorIndex = Number(body.clip_instance_attributes.color_index);
+      if (!Number.isInteger(colorIndex) || colorIndex < 1) {
+        result.errors.push(
+          '`clip_instance_attributes.color_index` is 1-based (color_list[i] is color_index i+1, from the ' +
+          'CPTarget_ClipInstances palette) and Pro Tools rejects 0. Omit the field rather than sending 0.'
+        );
+      }
+    }
+
     if (commandName === 'Import' || commandName === 'ImportAudioToClipList') {
       const paths = [
         body.session_path,

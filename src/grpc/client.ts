@@ -13,6 +13,56 @@ import {
 import { ProtoSchema } from './schema.js';
 
 /**
+ * Session path fields that Pro Tools adopts as the session's own path. It keeps
+ * whatever separators it was given, and a Windows path opened with forward
+ * slashes later breaks SaveSessionAs (Cmn_CancelException) and Auto Backup.
+ */
+const SESSION_PATH_FIELDS: Record<string, string[]> = {
+  OpenSession: ['session_path'],
+  SaveSessionAs: ['session_location'],
+  CreateSession: ['session_location', 'path_to_aaf'],
+};
+
+/** A drive-letter (`E:/`) or UNC (`//server`) path, i.e. one Pro Tools on Windows will read. */
+const WINDOWS_PATH = /^([A-Za-z]:[\\/]|[\\/]{2}[^\\/])/;
+
+export function normalizeSessionPaths(commandName: string, requestBody: any): any {
+  const fields = SESSION_PATH_FIELDS[commandName];
+  if (!fields || !requestBody || typeof requestBody !== 'object') {
+    return requestBody;
+  }
+  let body = requestBody;
+  for (const field of fields) {
+    const value = body[field];
+    if (typeof value === 'string' && WINDOWS_PATH.test(value) && value.includes('/')) {
+      body = { ...body, [field]: value.replace(/\//g, '\\') };
+    }
+  }
+  return body;
+}
+
+/**
+ * Messages Pro Tools produces once it has degraded internally, typically after
+ * thousands of calls. Commands may have partly taken effect despite the error,
+ * and everything after is unreliable until Pro Tools is restarted.
+ */
+const DEGRADED_PATTERN = /access violation|Assertion in .{0,300}?Cmn_Handle\.h/i;
+
+export function degradedProToolsError(errorText: unknown): Error | null {
+  const text = typeof errorText === 'string' ? errorText : '';
+  if (!DEGRADED_PATTERN.test(text)) {
+    return null;
+  }
+  return new Error(
+    'Pro Tools has failed internally and needs to be restarted. Do not retry this command, and do not send '
+    + 'further commands until Pro Tools has been restarted: they are unreliable in this state. The command may have '
+    + 'partly or fully taken effect despite the error, so the session may not match what was reported — check it '
+    + 'after restarting. (This happens after long, heavy PTSL runs; a fresh Pro Tools runs the same work cleanly.) '
+    + `Pro Tools said: ${text}`
+  );
+}
+
+/**
  * PTSL gRPC client wrapper
  *
  * Handles connection to Pro Tools PTSL server and manages request/response communication.
@@ -286,6 +336,8 @@ export class PTSLClient {
       );
     }
 
+    requestBody = normalizeSessionPaths(this.commandName(commandId), requestBody);
+
     try {
       const response = await this.rawSend(commandId, requestBody, skipSessionId);
       this.recordSessionIdentity(commandId, response);
@@ -377,7 +429,14 @@ export class PTSLClient {
 
       this.client.SendGrpcRequest(request, (error: any, response: any) => {
         if (error) {
-          reject(new Error(`gRPC error: ${error.message}`));
+          reject(degradedProToolsError(error.message) ?? new Error(`gRPC error: ${error.message}`));
+          return;
+        }
+
+        // Pro Tools itself has faulted: not an ordinary request error, whatever the status says
+        const degraded = degradedProToolsError(response.response_error_json);
+        if (degraded) {
+          reject(degraded);
           return;
         }
 
