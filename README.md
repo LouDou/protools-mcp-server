@@ -433,8 +433,8 @@ The MCP server provides 36 tools across multiple categories:
 
 ### Markers
 - **get_markers** - List all memory locations/markers
-- **create_marker** - Create a new marker at specified time
-- **edit_marker** - Modify existing marker name/time
+- **create_marker** - Create a marker or a coloured range, reporting where Pro Tools actually put it
+- **edit_marker** - Modify an existing marker's name, time, range or colour
 - **delete_marker** - Delete a specific marker
 - **delete_all_markers** - Remove all markers
 - **select_marker** - Navigate to and select a marker

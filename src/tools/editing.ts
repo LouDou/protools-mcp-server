@@ -80,7 +80,7 @@ export const editingTools = [
       'Fades follow the EDIT selection, not the track selection, so with "Link Track and Edit Selection" off a plain select-then-fade lands on whatever track was last edited while reporting success. ' +
       'This tool turns that link on, selects exactly these tracks, sets the range, creates the fade, and restores your link setting. ' +
       'For fade_in/fade_out on a butted edit it starts the selection one sample inside the clip, which gives a plain fade instead of a crossfade. ' +
-      'Verify the result with get_session_info_text.',
+      'It compares the tracks\' clip listing before and after, and reports an error if nothing changed: over an edit-locked clip Pro Tools returns success and makes no fade.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -349,22 +349,72 @@ async function createFade(client: PTSLClient, args: any) {
     if (args.fade_preset_name) {
       fadeBody.fade_preset_name = args.fade_preset_name;
     }
+
+    // Pro Tools returns Completed without making a fade over an edit-locked clip,
+    // and clip locks cannot be read over PTSL, so judge by the effect instead.
+    const before = await selectedTrackListing(client);
     await sendStep(client, 'CreateFadesBasedOnPreset', CommandId.CreateFadesBasedOnPreset, fadeBody);
+    const after = await selectedTrackListing(client);
+
+    const what = `${args.kind.replace('_', ' ')} on ${trackNames.join(', ')} over samples ${inTime}–${outTime}`;
+    if (before !== null && after !== null && before === after) {
+      lines.push(
+        `No ${what} was made. Pro Tools reported success, but the tracks' clip listing is unchanged. ` +
+        'An edit-locked clip in the range does this silently (clip locks cannot be read over PTSL, and a lock can only be set when a clip is spotted). ' +
+        'Also check that the range covers a clip edge.'
+      );
+      return fail((await restoreLink(client, originalOptions, linkChanged, lines)).join('\n'));
+    }
 
     lines.push(
-      `Created ${args.kind.replace('_', ' ')} on ${trackNames.join(', ')} over samples ${inTime}–${outTime}` +
+      `Created ${what}` +
       `${args.fade_preset_name ? ` with preset "${args.fade_preset_name}"` : ' with the last-used fade settings'}.`
     );
     if (inTime.toString() !== String(args.start).trim() || outTime.toString() !== String(args.end).trim()) {
       lines.push('The selection was offset by one sample from the requested edge, so a butted edit gets a plain fade rather than a crossfade.');
     }
-    lines.push('Pro Tools reports success even when a fade lands elsewhere; check with get_session_info_text.');
+    if (before === null || after === null) {
+      lines.push('Could not read the session text to confirm the fade; check with get_session_info_text.');
+    } else {
+      lines.push('Confirmed: the tracks\' clip listing changed. Check placement with get_session_info_text if it matters.');
+    }
   } catch (error) {
     lines.push(`Error creating fade: ${error}`);
     return fail((await restoreLink(client, originalOptions, linkChanged, lines)).join('\n'));
   }
 
   return { content: [{ type: 'text', text: (await restoreLink(client, originalOptions, linkChanged, lines)).join('\n') }] };
+}
+
+/**
+ * The clip listing (EDLs, with fades shown) of the selected tracks, or null if
+ * it cannot be read. Only the track listing is compared, not the header.
+ */
+async function selectedTrackListing(client: PTSLClient): Promise<string | null> {
+  try {
+    const response = await client.sendRequest(CommandId.ExportSessionInfoAsText, {
+      include_file_list: false,
+      include_clip_list: false,
+      include_markers: false,
+      include_plugin_list: false,
+      include_track_edls: true,
+      show_sub_frames: false,
+      include_user_timestamps: false,
+      track_list_type: 'TListType_SelectedTracksOnly',
+      fade_handling_type: 'FHType_ShowCrossfades',
+      location_type: 'TLType_Samples',
+      text_as_file_format: 'TFFormat_UTF8',
+      output_type: 'ESIOType_String',
+    });
+    if (response.header?.status === 'Failed') {
+      return null;
+    }
+    const text: string = response.response_body?.session_info ?? '';
+    const listing = text.indexOf('T R A C K');
+    return listing >= 0 ? text.slice(listing) : text;
+  } catch {
+    return null;
+  }
 }
 
 /** Put the user's "Link Track and Edit Selection" setting back if create_fade changed it. */

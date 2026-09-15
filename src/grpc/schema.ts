@@ -61,8 +61,8 @@ const ENUM_HINTS: Record<string, string> = {
     'AudioOperations (add / copy / convert) is not AudioMediaOptions (AMOptions_*), which is used by session import.',
 };
 
-/** Conductor-track types: declared in TrackType to describe tracks, but CreateNewTracks rejects them. */
-const NON_CREATABLE_TRACK_TYPES = new Set(['TType_Tempo', 'TType_Meter', 'TType_KeySignature']);
+/** Conductor and ruler track types: declared in TrackType to describe tracks, but CreateNewTracks rejects them. */
+const NON_CREATABLE_TRACK_TYPES = new Set(['TType_Tempo', 'TType_Meter', 'TType_KeySignature', 'TType_Markers']);
 
 const MIDI_FILE = /\.midi?$/i;
 
@@ -255,13 +255,14 @@ export class ProtoSchema {
 
     if (commandName === 'CreateNewTracks' && body.track_type !== undefined) {
       const number = this.enumNumber('TrackType', body.track_type);
-      const conductor = Array.from(NON_CREATABLE_TRACK_TYPES).find(
+      const ruler = Array.from(NON_CREATABLE_TRACK_TYPES).find(
         (name) => this.enumNumber('TrackType', name) === number
       );
-      if (number !== undefined && conductor) {
+      if (number !== undefined && ruler) {
         result.errors.push(
-          `${conductor} cannot be created: conductor track types exist in TrackType to describe tracks in ` +
-          'GetTrackList, and CreateNewTracks rejects them ("Unknown track type").'
+          `${ruler} cannot be created: conductor and ruler track types exist in TrackType to describe tracks in ` +
+          'GetTrackList, and CreateNewTracks rejects them ("Unknown track type").' +
+          (ruler === 'TType_Markers' ? ' PTSL has no way to create a marker ruler; markers can only go on rulers that already exist.' : '')
         );
       }
     }

@@ -135,11 +135,32 @@ Memory locations include markers (time points) and selections (time ranges):
 - **ClearAllMemoryLocations**: Delete all markers in the session
 
 Markers can be placed on:
-- Main ruler (timeline)
+- Named rulers (including the default \`Markers\` ruler)
 - Specific tracks
-- Named rulers
 
-**Note:** All marker commands are PUBLIC API!
+What works and what does not (measured on Pro Tools 2026.4):
+- **Ranges, colours, edits and deletes all work.** CreateMemoryLocation with \`time_properties: "TProperties_Selection"\`, \`reference: "MLReference_Absolute"\` and sample \`start_time\`/\`end_time\` makes a coloured range, and GetMemoryLocations reports it back in samples. EditMemoryLocation turns a point into a range and recolours it (send the whole marker from GetMemoryLocations with your changes applied). ClearMemoryLocation with \`location_list\` deletes.
+- **Marker colours use their own 16-colour palette** (\`CPTarget_Markers\`), not the 69 track colours.
+- **\`MarkerLocation_MainRuler\` is not honoured.** The marker lands on the named ruler \`Markers\` and is reported as \`MarkerLocation_NamedRuler\`.
+- **A marker ruler cannot be created.** CreateNewTracks with \`TType_Markers\` fails ("Unknown track type: 7"), and no other command makes one. Rulers must exist before markers go on them.
+- ⚠️ **Trap:** CreateMemoryLocation naming a ruler that does not exist returns **Failed** ("Couldn't find a track for a given track name") **but still creates the marker, on \`Markers\`.** A caller that retries makes a duplicate. Compare GetMemoryLocations before and after instead; \`create_marker\` does this.
+- ⚠️ **Trap:** a MIDI file import brings markers in as points with \`MLReference_BarBeat\`, reported in bar|beat. Compare them in that format, not in samples.
+
+\`\`\`json
+{
+  "command": "CreateMemoryLocation",
+  "params": {
+    "name": "Chorus",
+    "start_time": "4800000",
+    "end_time": "5760000",
+    "time_properties": "TProperties_Selection",
+    "reference": "MLReference_Absolute",
+    "color_index": 5,
+    "location": "MarkerLocation_NamedRuler",
+    "track_name": "Markers"
+  }
+}
+\`\`\`
 
 ### Clips
 - **GetClipList**: Get all clips in the clip list (imported audio files)
@@ -160,6 +181,11 @@ Clip colours:
 - SpotClipsByID colours the placed clip with \`clip_instance_attributes.color_index\`. Like SetTrackColor it is **1-based**, and \`0\` is rejected.
 - The matching palette is \`CPTarget_ClipInstances\`, not \`CPTarget_Clips\` (a different target). In 2026.4 it is the same 69 colours as \`CPTarget_Tracks\`.
 - **A clip's colour cannot be read back** over PTSL: it is not in ExportSessionInfoAsText and no getter returns it. Do not claim to have verified clip colours.
+
+Clip locks:
+- **Locks can only be set when a clip is spotted**: SpotClipsByID \`clip_instance_attributes.locked_states\` (\`CILState_TimeLocked\`, \`CILState_EditLocked\`). There is no command to lock or unlock a clip already on a track, and none that reads a clip's lock state.
+- Spotting over a time-locked clip trims it. Spotting over an edit-locked clip also trims it, with the warning "This command will affect one or more locked clips" and status \`Completed\`.
+- ⚠️ **CreateFadesBasedOnPreset over an edit-locked clip returns \`Completed\` and makes no fade.** Only reading the session back shows it is missing: fades appear in ExportSessionInfoAsText track listings as \`(fade in)\`, \`(fade out)\` and \`(cross fade)\` rows. \`create_fade\` compares the listing before and after and reports this.
 
 ### Export
 - **ExportClipsAsFiles**: Export clips as audio files
@@ -232,7 +258,10 @@ Clip colours:
   "params": {
     "name": "Intro",
     "start_time": "0",
-    "location": "MarkerLocation_MainRuler"
+    "time_properties": "TProperties_Marker",
+    "reference": "MLReference_Absolute",
+    "location": "MarkerLocation_NamedRuler",
+    "track_name": "Markers"
   }
 }
 
@@ -241,7 +270,9 @@ Clip colours:
   "params": {
     "name": "Verse 1",
     "start_time": "00:00:08:00",  // Timecode format
-    "location": "MarkerLocation_MainRuler"
+    "time_properties": "TProperties_Marker",
+    "location": "MarkerLocation_NamedRuler",
+    "track_name": "Markers"
   }
 }
 
@@ -332,7 +363,7 @@ Most CreateNewTracks / routing failures come from guessing enum values. Use thes
 - \`TType_Vca\`, \`TType_Video\`, \`TType_BasicFolder\`, \`TType_RoutingFolder\`
 - ⚠️ EXACT casing/spelling matters — these are protobuf enum names, not free text. Folder types are **one word, no underscore** (\`TType_BasicFolder\`, \`TType_RoutingFolder\`) and VCA is \`TType_Vca\` (NOT \`TType_VCA\`). There is no \`TType_Routing\`. An unrecognized name is silently coerced to enum value 0, and Pro Tools then rejects the call with the misleading error **"Unknown track type: 0"** — if you see that, the \`track_type\` string is wrong, not the rest of the request. (\`ptsl_command\` now corrects case/underscore slips and reports the correction.)
 - To make a **routing/summing folder** (auto-creates its stereo summing bus once it has members) use \`track_type: "TType_RoutingFolder"\` with \`track_format: "TFormat_Stereo"\`; a plain visual folder is \`TType_BasicFolder\`.
-- **Conductor tracks cannot be created.** \`TType_Tempo\`, \`TType_Meter\` and \`TType_KeySignature\` are declared in TrackType to describe tracks in GetTrackList; CreateNewTracks rejects them ("Unknown track type: 6").
+- **Conductor and marker ruler tracks cannot be created.** \`TType_Tempo\`, \`TType_Meter\`, \`TType_KeySignature\` and \`TType_Markers\` are declared in TrackType to describe tracks in GetTrackList; CreateNewTracks rejects them ("Unknown track type: 6", "…: 7").
 
 ### Enums that are easy to take from the wrong family
 A wrong enum name fails with a bare "is invalid" that does not say which enum was expected. \`ptsl_command\` checks every enum field against the proto before sending and names the expected enum, but know these:
@@ -472,7 +503,7 @@ Limits:
 - Routing folders (\`TType_RoutingFolder\`) auto-create their summing bus once they have members.
 
 ### Memory location time formats
-\`start_time\` accepts samples (\`"48000"\`), bars/beats, or timecode (\`"00:00:08:00"\`). The reference type is inferred from format.
+\`start_time\` accepts samples (\`"48000"\`), bars/beats, or timecode (\`"00:00:08:00"\`). Set \`reference\` explicitly (\`MLReference_Absolute\` for samples): positions are reported back in the marker's reference, so a \`MLReference_BarBeat\` marker comes back in bar|beat.
 
 ## High-Level Tools vs Raw Commands
 
