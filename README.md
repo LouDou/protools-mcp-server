@@ -32,17 +32,22 @@ The server uses a **granular permission system** to protect your Pro Tools sessi
 **Always allowed:**
 - Read operations (queries, track lists, clip info, session info)
 - Playback control (play, stop, toggle)
-- UI state changes (mute/solo, timeline selection, edit tools)
+- UI state changes (mute/solo, timeline selection, edit tools, edit mode, zoom)
 - Copy to clipboard (non-destructive)
 - Export audio to temp directories only (enables audio analysis)
+- Session info as text returned as a string (nothing written to disk)
 
 **Blocked by default** (require `ALLOW_WRITES` to enable):
 - Creating/editing markers (`memory`)
 - Cut/paste/clear operations (`clipboard`)
+- Clip edits such as trim, fades, consolidate, spotting and grouping (`editing`)
 - Exporting to custom paths (`export`)
-- Creating/deleting tracks (`track_structure`)
-- Saving/opening sessions (`session`)
+- Record-safe, input monitoring, inactive, frozen and hidden states (`track_state`)
+- Creating/deleting/renaming tracks and routing (`track_structure`)
+- Saving/opening sessions, importing, and changing session settings (`session`)
 - Recording (`recording`)
+
+Every command in your PTSL.proto belongs to exactly one of these. The full list is in the `ptsl://reference` resource. If a newer proto adds a command the policy in `src/grpc/commands.ts` does not know, it is blocked and named in a warning at startup.
 
 ### Enabling Write Operations
 
@@ -79,9 +84,11 @@ ALLOW_WRITES=all PTSL_PROTO_PATH=/path/to/PTSL.proto node dist/index.js
 |-------|-----------|------------|
 | `memory` | Create/edit/delete markers | 🟢 Safe |
 | `export` | Export audio to any location | 🟡 Moderate |
+| `track_state` | Record-safe, input monitoring, inactive/frozen/hidden | 🟡 Moderate |
 | `clipboard` | Cut/paste/clear audio | 🟠 Destructive |
-| `track_structure` | Create/delete tracks | 🟠 Destructive |
-| `session` | Save/open/close sessions | 🔴 High |
+| `editing` | Trim, fades, consolidate, spot, group, rename clips, clear undo queue | 🟠 Destructive |
+| `track_structure` | Create/delete/rename tracks, routing | 🟠 Destructive |
+| `session` | Save/open/close sessions, import, session settings | 🔴 High |
 | `recording` | Record audio | 🔴 High |
 
 ## Audio Analysis for AI
@@ -385,6 +392,7 @@ The MCP server provides 36 tools across multiple categories:
 - **get_session_info** - Get current session name, path, and sample rate
 - **get_session_length** - Get total session duration
 - **get_session_overview** - Comprehensive session information
+- **get_session_info_text** - The whole session as text (tracks, clips with positions, markers), for verifying contents
 - **save_session** - Save the current session
 
 ### Track Management
@@ -392,6 +400,8 @@ The MCP server provides 36 tools across multiple categories:
 - **select_tracks** - Select tracks by name or pattern
 - **set_track_mute** - Mute/unmute tracks
 - **set_track_solo** - Solo/unsolo tracks
+- **create_track** - Create a track, optionally inside a folder (`parent_folder`)
+- **delete_tracks**, **set_track_color**, **set_track_height**, **route_track_output** - Track structure and appearance
 
 ### Timeline & Clips
 - **refresh_pro_tools_index** - Sync timeline cache with Pro Tools session
@@ -437,7 +447,7 @@ The MCP server provides 36 tools across multiple categories:
   - Raw audio delivery
 
 ### Advanced/Diagnostics
-- **ptsl_command** - Send raw PTSL commands directly
+- **ptsl_command** - Send any command defined in your PTSL.proto; parameters are checked against the proto before sending
 - **sample_ptsl_responses** - View example PTSL API responses
 
 ## Development

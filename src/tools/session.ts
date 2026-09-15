@@ -42,6 +42,36 @@ export const sessionTools = [
       properties: {},
     },
   },
+  {
+    name: 'get_session_info_text',
+    description:
+      'Get Pro Tools\' "Session Info as Text" report as a string: every track, every clip with start/end/duration per channel, ' +
+      'plus files, clip list, plugins and markers. The most complete way to verify session contents after building or editing it. ' +
+      'Read-only: nothing is written to disk. Audio tracks only — MIDI clips are not included.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        location_type: {
+          type: 'string',
+          description: 'Time format for clip positions. Defaults to TLType_Samples (exact, unambiguous).',
+          enum: ['TLType_Samples', 'TLType_TimeCode', 'TLType_BarsBeats', 'TLType_MinSecs', 'TLType_FeetFrames'],
+        },
+        selected_tracks_only: {
+          type: 'boolean',
+          description: 'Only report the selected tracks (default: false, all tracks).',
+        },
+        include_file_list: { type: 'boolean', description: 'Include the audio file list (default: false).' },
+        include_clip_list: { type: 'boolean', description: 'Include the clip list (default: false).' },
+        include_markers: { type: 'boolean', description: 'Include markers (default: true).' },
+        include_plugin_list: { type: 'boolean', description: 'Include the plugin list (default: false).' },
+        include_track_edls: { type: 'boolean', description: 'Include per-track clip listings (default: true).' },
+        max_length: {
+          type: 'number',
+          description: 'Truncate the report to this many characters (default: 200000).',
+        },
+      },
+    },
+  },
 ];
 
 export async function handleSessionTool(
@@ -58,6 +88,8 @@ export async function handleSessionTool(
       return await saveSession(client);
     case 'get_session_length':
       return await getSessionLength(client);
+    case 'get_session_info_text':
+      return await getSessionInfoText(client, args);
     default:
       throw new Error(`Unknown session tool: ${toolName}`);
   }
@@ -359,5 +391,49 @@ async function getSessionLength(client: PTSLClient) {
       ],
       isError: true,
     };
+  }
+}
+
+/**
+ * Sample PTSL response (output_type ESIOType_String):
+ * {
+ *   "response_body": {
+ *     "session_info": "SESSION NAME:\tMySession\n..."
+ *   }
+ * }
+ */
+async function getSessionInfoText(client: PTSLClient, args: any) {
+  try {
+    const response = await client.sendRequest(CommandId.ExportSessionInfoAsText, {
+      include_file_list: args.include_file_list ?? false,
+      include_clip_list: args.include_clip_list ?? false,
+      include_markers: args.include_markers ?? true,
+      include_plugin_list: args.include_plugin_list ?? false,
+      include_track_edls: args.include_track_edls ?? true,
+      show_sub_frames: false,
+      include_user_timestamps: false,
+      track_list_type: args.selected_tracks_only ? 'TListType_SelectedTracksOnly' : 'TListType_AllTracks',
+      fade_handling_type: 'FHType_ShowCrossfades',
+      location_type: args.location_type || 'TLType_Samples',
+      text_as_file_format: 'TFFormat_UTF8',
+      output_type: 'ESIOType_String',
+    });
+
+    if (response.header?.status === 'Failed') {
+      const errorJson = response.response_error_json || '{}';
+      const errorData = JSON.parse(errorJson);
+      const errorMessages = errorData.errors?.map((e: any) => e.command_error_message).join(', ') || 'Unknown error';
+      return { content: [{ type: 'text', text: `Failed to get session info text: ${errorMessages}` }], isError: true };
+    }
+
+    const report: string = response.response_body?.session_info || '';
+    const maxLength = args.max_length > 0 ? args.max_length : 200000;
+    const text = report.length > maxLength
+      ? `${report.slice(0, maxLength)}\n\n[Truncated at ${maxLength} of ${report.length} characters. Narrow with selected_tracks_only or the include_* options, or raise max_length.]`
+      : report;
+
+    return { content: [{ type: 'text', text: text || '(Pro Tools returned an empty report)' }] };
+  } catch (error) {
+    return { content: [{ type: 'text', text: `Error getting session info text: ${error}` }], isError: true };
   }
 }

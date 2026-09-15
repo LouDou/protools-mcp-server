@@ -1,5 +1,4 @@
 import { PTSLClient } from '../grpc/client.js';
-import { CommandId } from '../grpc/commands.js';
 
 /**
  * Diagnostic tool for sampling PTSL command responses
@@ -56,11 +55,11 @@ async function samplePTSLResponses(client: PTSLClient, commandNames?: string[]) 
   console.error('='.repeat(80));
 
   for (const commandName of commands) {
-    // Get command ID from CommandId enum
-    const commandId = (CommandId as any)[commandName];
+    // Resolve the command ID from the loaded PTSL.proto
+    const commandId = client.getCommandRegistry().resolve(commandName);
 
     if (commandId === undefined) {
-      errors[commandName] = 'Command not found in CommandId enum';
+      errors[commandName] = 'Command not found in PTSL.proto';
       console.error(`\n❌ ${commandName}: Command not found`);
       continue;
     }

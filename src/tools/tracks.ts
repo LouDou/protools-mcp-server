@@ -70,7 +70,10 @@ export const trackTools = [
   {
     name: 'create_track',
     description:
-      'Create one new track in Pro Tools. All enum fields are validated against the schema so the call cannot fail with the misleading "Unknown track type: 0". To nest into an existing NON-EMPTY folder, set insertion_point_track_name to a current member of that folder. Create tracks one at a time for clean sequential names.',
+      'Create one new track in Pro Tools. All enum fields are validated against the schema so the call cannot fail with the misleading "Unknown track type: 0". ' +
+      'To put the track INSIDE a folder (empty or not, including a folder nested in another folder), set parent_folder to the folder\'s name; nesting is verified after creation. ' +
+      'Do NOT use insertion_point_position TIPoint_After/TIPoint_Before against a folder to nest: that creates a sibling beside the folder while still reporting success. ' +
+      'Folders are addressed by name, so a folder whose name is shared with another track cannot be targeted. Create tracks one at a time for clean sequential names.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -96,14 +99,22 @@ export const trackTools = [
           description: 'Optional. Defaults to TTimebase_Ticks for Midi/Instrument, TTimebase_Samples otherwise.',
           enum: ['TTimebase_Samples', 'TTimebase_Ticks', 'TTimebase_None'],
         },
+        parent_folder: {
+          type: 'string',
+          description:
+            'Name of a folder track to create the new track inside, appended as its last member (TIPoint_Last against the folder). Cannot be combined with insertion_point_track_name.',
+        },
         insertion_point_position: {
           type: 'string',
-          description: 'Where to insert relative to insertion_point_track_name. Defaults to TIPoint_After.',
-          enum: ['TIPoint_Before', 'TIPoint_After'],
+          description:
+            'Where to insert relative to insertion_point_track_name. Defaults to TIPoint_After. ' +
+            'TIPoint_Before/TIPoint_After place the track beside the anchor (a sibling, even when the anchor is a folder). ' +
+            'TIPoint_First/TIPoint_Last against a folder place it inside that folder, at the top or bottom.',
+          enum: ['TIPoint_Before', 'TIPoint_After', 'TIPoint_First', 'TIPoint_Last'],
         },
         insertion_point_track_name: {
           type: 'string',
-          description: 'Anchor track name. Anchor to a folder member to nest the new track inside that folder.',
+          description: 'Anchor track name. Beside the anchor for Before/After; inside it (anchor must be a folder) for First/Last.',
         },
       },
       required: ['track_name', 'track_type', 'track_format'],
@@ -458,8 +469,25 @@ function ptslError(label: string, response: any) {
   };
 }
 
+/** Folder track types, in both the current and the pre-2025.06 spelling. */
+function isFolderTrack(track: any): boolean {
+  return /^(TType|TT)_(Basic|Routing)Folder$/.test(String(track?.type ?? ''));
+}
+
+async function fetchTracks(client: PTSLClient): Promise<any[]> {
+  const response = await client.sendRequest(CommandId.GetTrackList);
+  return response.response_body?.track_list || [];
+}
+
 async function createTrack(client: PTSLClient, args: any) {
   try {
+    const fail = (text: string) => ({ content: [{ type: 'text', text }], isError: true });
+
+    const parentFolder: string | undefined = args.parent_folder || undefined;
+    if (parentFolder && args.insertion_point_track_name) {
+      return fail('Provide either parent_folder or insertion_point_track_name, not both.');
+    }
+
     const isTickBased = args.track_type === 'TType_Midi' || args.track_type === 'TType_Instrument';
     const requestBody: any = {
       number_of_tracks: 1,
@@ -468,20 +496,70 @@ async function createTrack(client: PTSLClient, args: any) {
       track_type: args.track_type,
       track_timebase: args.track_timebase || (isTickBased ? 'TTimebase_Ticks' : 'TTimebase_Samples'),
     };
-    if (args.insertion_point_track_name) {
+    if (parentFolder) {
+      requestBody.insertion_point_position = 'TIPoint_Last';
+      requestBody.insertion_point_track_name = parentFolder;
+    } else if (args.insertion_point_track_name) {
       requestBody.insertion_point_position = args.insertion_point_position || 'TIPoint_After';
       requestBody.insertion_point_track_name = args.insertion_point_track_name;
     }
 
-    const response = await client.sendRequest(CommandId.CreateNewTracks, requestBody);
+    // Validate against the proto: repairs enum slips and rejects conductor track types.
+    const { body, notes, errors } = client.getSchema().validateRequest('CreateNewTracks', requestBody);
+    if (errors.length > 0) {
+      return fail(`Track "${args.track_name}" was not created:\n${errors.map((e) => `- ${e}`).join('\n')}`);
+    }
+
+    // The folder is addressed by name, so it must exist exactly once and be a folder.
+    const anchorName: string | undefined = body.insertion_point_track_name;
+    const nestsInside = body.insertion_point_position === 'TIPoint_First' || body.insertion_point_position === 'TIPoint_Last';
+    let anchor: any;
+    if (anchorName) {
+      const matches = (await fetchTracks(client)).filter((t) => t.name === anchorName);
+      if (matches.length === 0) {
+        return fail(`No track named "${anchorName}" exists.`);
+      }
+      if (matches.length > 1) {
+        return fail(`${matches.length} tracks are named "${anchorName}". PTSL addresses the insertion point by name, so it is ambiguous; rename one first.`);
+      }
+      anchor = matches[0];
+      if (nestsInside && !isFolderTrack(anchor)) {
+        return fail(`"${anchorName}" is a ${anchor.type} track, not a folder, so a track cannot be created inside it.`);
+      }
+    }
+
+    const response = await client.sendRequest(CommandId.CreateNewTracks, body);
     if (response.header?.status === 'Failed') {
       return ptslError(`Failed to create track "${args.track_name}"`, response);
     }
 
-    const created = response.response_body?.created_track_names || [args.track_name];
-    return {
-      content: [{ type: 'text', text: `Created ${args.track_type} track: ${created.join(', ')}` }],
-    };
+    const created: string[] = response.response_body?.created_track_names || [args.track_name];
+    const lines = [`Created ${body.track_type} track: ${created.join(', ')}`];
+    lines.push(...notes.map((n) => `Note: ${n}`));
+
+    // A Completed status does not prove nesting; only parent_folder_name does.
+    if (anchorName) {
+      const tracks = await fetchTracks(client);
+      const createdTrack = tracks.find((t) => created.includes(t.name));
+      const actualParent = createdTrack?.parent_folder_name || '';
+      if (!createdTrack) {
+        lines.push('Could not find the new track in the track list to verify its placement.');
+      } else if (nestsInside) {
+        if (actualParent !== anchorName) {
+          return fail(
+            `${lines.join('\n')}\nBut it is NOT inside "${anchorName}" (parent folder: ${actualParent ? `"${actualParent}"` : 'none'}).`
+          );
+        }
+        lines.push(`Verified inside folder "${anchorName}".`);
+      } else {
+        lines.push(`Parent folder: ${actualParent ? `"${actualParent}"` : 'none (top level)'}.`);
+        if (isFolderTrack(anchor)) {
+          lines.push(`"${anchorName}" is a folder: ${body.insertion_point_position} places the track beside it, not inside. Use parent_folder to nest.`);
+        }
+      }
+    }
+
+    return { content: [{ type: 'text', text: lines.join('\n') }] };
   } catch (error) {
     return { content: [{ type: 'text', text: `Error creating track: ${error}` }], isError: true };
   }

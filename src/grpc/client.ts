@@ -4,11 +4,13 @@ import * as os from 'os';
 import * as path from 'path';
 import {
   CommandId,
+  CommandRegistry,
   PermissionGroup,
   getCommandPermissionGroup,
   isReadOnlyCommand,
   isExportCommand
 } from './commands.js';
+import { ProtoSchema } from './schema.js';
 
 /**
  * PTSL gRPC client wrapper
@@ -28,6 +30,9 @@ export class PTSLClient {
   // blocked until the caller re-verifies the session identity (see sendRequest).
   private sessionUnverified: boolean = false;
   private lastKnownSessionName: string = '';
+  private packageDefinition: protoLoader.PackageDefinition | null = null;
+  private registry: CommandRegistry | null = null;
+  private schema: ProtoSchema | null = null;
 
   constructor(protoPath: string, serverAddress: string = 'localhost:31416') {
     this.protoPath = protoPath;
@@ -88,18 +93,60 @@ export class PTSLClient {
   }
 
   /**
-   * Load the proto file and create the gRPC client
+   * Parse PTSL.proto (once). This needs only the file, not a running Pro Tools,
+   * so the command inventory and request schema are available before connecting.
    */
-  async connect(): Promise<void> {
-    try {
-      // Load proto file dynamically
-      const packageDefinition = await protoLoader.load(this.protoPath, {
+  private loadProto(): protoLoader.PackageDefinition {
+    if (!this.packageDefinition) {
+      const packageDefinition = protoLoader.loadSync(this.protoPath, {
         keepCase: true,
         longs: String,
         enums: String,
         defaults: true,
         oneofs: true,
       });
+      const commandEnum = (packageDefinition['ptsl.CommandId'] as any)?.type?.value;
+      if (!Array.isArray(commandEnum)) {
+        throw new Error(`${this.protoPath} does not define ptsl.CommandId`);
+      }
+
+      this.registry = new CommandRegistry(commandEnum);
+      this.schema = new ProtoSchema(packageDefinition as Record<string, any>);
+      this.packageDefinition = packageDefinition;
+
+      const unclassified = this.registry.unclassified();
+      if (unclassified.length > 0) {
+        console.error(
+          `⚠️  ${unclassified.length} command(s) in PTSL.proto have no permission classification and will be blocked: `
+          + unclassified.join(', ')
+        );
+      }
+    }
+    return this.packageDefinition;
+  }
+
+  /**
+   * Every command defined by the loaded PTSL.proto.
+   */
+  getCommandRegistry(): CommandRegistry {
+    this.loadProto();
+    return this.registry!;
+  }
+
+  /**
+   * Request-body schema derived from the loaded PTSL.proto.
+   */
+  getSchema(): ProtoSchema {
+    this.loadProto();
+    return this.schema!;
+  }
+
+  /**
+   * Load the proto file and create the gRPC client
+   */
+  async connect(): Promise<void> {
+    try {
+      const packageDefinition = this.loadProto();
 
       const protoDescriptor = grpc.loadPackageDefinition(packageDefinition) as any;
       const ptslService = protoDescriptor.ptsl.PTSL;
@@ -228,7 +275,7 @@ export class PTSLClient {
     // After an auto-reconnect the open document may have changed underneath us,
     // so block destructive operations until the caller re-verifies the session.
     // Read-only commands (including the session queries used to verify) proceed.
-    if (!skipSessionId && this.sessionUnverified && !isReadOnlyCommand(commandId)) {
+    if (!skipSessionId && this.sessionUnverified && !isReadOnlyCommand(this.commandName(commandId))) {
       const current = await this.peekSessionName();
       throw new Error(
         'Write blocked: the connection to Pro Tools was reset (it may have been restarted, '
@@ -264,7 +311,7 @@ export class PTSLClient {
         // it was restarted and our id belongs to the previous instance.
         this.sessionId = '';
         this.sessionUnverified = true;
-        if (isReadOnlyCommand(commandId)) {
+        if (isReadOnlyCommand(this.commandName(commandId))) {
           await this.ensureReady();
           const response = await this.rawSend(commandId, requestBody, skipSessionId);
           this.recordSessionIdentity(commandId, response);
@@ -445,24 +492,31 @@ export class PTSLClient {
    * Check if a command is allowed based on permission groups
    */
   private checkCommandPermission(commandId: number, requestBody: any = {}): void {
+    const commandName = this.commandName(commandId);
+
     // Read-only commands are always allowed
-    if (isReadOnlyCommand(commandId)) {
+    if (isReadOnlyCommand(commandName)) {
+      return;
+    }
+
+    // Returning session info as a string writes nothing to disk
+    if (commandName === 'ExportSessionInfoAsText' && /String$/.test(String(requestBody?.output_type ?? ''))) {
       return;
     }
 
     // Get the permission group for this command
-    const group = getCommandPermissionGroup(commandId);
+    const group = getCommandPermissionGroup(commandName);
 
     if (!group) {
-      // Unknown command - be conservative and block it
+      // Unclassified command - be conservative and block it
       throw new Error(
-        `Unknown command ${commandId} - cannot determine permission requirements. ` +
-        'This command is not in any known permission group.'
+        `Command ${commandName} (${commandId}) is not in any known permission group, so it is blocked. ` +
+        'Add it to the permission policy in src/grpc/commands.ts to enable it.'
       );
     }
 
     // Special handling for export commands
-    if (isExportCommand(commandId)) {
+    if (isExportCommand(commandName)) {
       const exportPath = this.getExportPath(requestBody);
       const isSafePath = this.isPathInTempDirectory(exportPath);
 
@@ -498,14 +552,24 @@ export class PTSLClient {
   }
 
   /**
+   * Canonical command name for permission lookups. The proto is loaded before
+   * any request is sent, so the registry is normally available here.
+   */
+  private commandName(commandId: number): string {
+    return this.registry?.canonicalName(commandId) ?? (CommandId as any)[commandId] ?? String(commandId);
+  }
+
+  /**
    * Extract export path from request body
    */
   private getExportPath(requestBody: any): string {
     // Check common export path fields (top-level)
     if (requestBody.file_location) return requestBody.file_location;
+    if (requestBody.file_path) return requestBody.file_path;
     if (requestBody.export_file_path) return requestBody.export_file_path;
     if (requestBody.destination_path) return requestBody.destination_path;
     if (requestBody.output_path) return requestBody.output_path;
+    if (requestBody.container_file_location) return requestBody.container_file_location;
 
     // Check nested location_info structure (used by ExportMix)
     if (requestBody.location_info?.directory) return requestBody.location_info.directory;

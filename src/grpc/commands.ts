@@ -1,8 +1,19 @@
 /**
- * PTSL Command IDs
+ * PTSL command inventory and permission policy.
  *
- * These are the command ID numbers from the PTSL.proto file.
- * Command IDs are just numbers - public knowledge, not copyrighted.
+ * The full command inventory (name <-> id) is derived at runtime from the loaded
+ * PTSL.proto by CommandRegistry, so `ptsl_command` can reach every command the
+ * installed Pro Tools version defines and can never drift from it.
+ *
+ * What stays hand-maintained here is policy: which commands are always allowed
+ * and which permission group gates the rest. Both tables are keyed by canonical
+ * command name (the proto name without its `CId_` prefix). A command the proto
+ * defines but this policy does not mention is blocked.
+ */
+
+/**
+ * IDs of the commands this server's own tools call. PTSL never renumbers a
+ * command, so these constants are stable; they are not the inventory.
  */
 export enum CommandId {
   // Connection
@@ -88,7 +99,6 @@ export enum CommandId {
   // Clips
   GetClipList = 125,
   GetTrackPlaylists = 154,
-  GetPlaylistElements = 158,
 
   // Export
   ExportClipsAsFiles = 10,
@@ -103,174 +113,294 @@ export enum CommandId {
  * Permission groups for fine-grained access control
  */
 export enum PermissionGroup {
-  CLIPBOARD = 'clipboard',          // Cut, Copy, Paste, Clear
+  CLIPBOARD = 'clipboard',          // Cut, Paste, Clear (and their Special variants)
+  EDITING = 'editing',              // Clip edits: trim, fades, consolidate, spot, group, rename
   MEMORY = 'memory',                // Markers/memory locations
-  TRACK_STATE = 'track_state',      // Mute, Solo, Record Enable
-  TRACK_STRUCTURE = 'track_structure', // Create/Delete tracks
-  SESSION = 'session',              // Save, Open, Close, Create
+  TRACK_STATE = 'track_state',      // Record enable, safe states, inactive/frozen/hidden
+  TRACK_STRUCTURE = 'track_structure', // Create/delete/rename tracks, routing
+  SESSION = 'session',              // Save, Open, Close, Create, Import, session settings
   EXPORT = 'export',                // Export operations
   RECORDING = 'recording',          // Record mode/enable
 }
 
 /**
- * Map commands to their permission groups
+ * Map commands (by canonical name) to their permission groups
  */
-export const COMMAND_PERMISSION_GROUPS = new Map<number, PermissionGroup>([
+export const COMMAND_PERMISSION_GROUPS = new Map<string, PermissionGroup>([
   // Clipboard operations
-  [CommandId.Cut, PermissionGroup.CLIPBOARD],
-  [CommandId.Paste, PermissionGroup.CLIPBOARD],
-  [CommandId.Clear, PermissionGroup.CLIPBOARD],
+  ['Cut', PermissionGroup.CLIPBOARD],
+  ['Paste', PermissionGroup.CLIPBOARD],
+  ['Clear', PermissionGroup.CLIPBOARD],
+  ['CutSpecial', PermissionGroup.CLIPBOARD],
+  ['PasteSpecial', PermissionGroup.CLIPBOARD],
+  ['ClearSpecial', PermissionGroup.CLIPBOARD],
+
+  // Clip editing
+  ['TrimToSelection', PermissionGroup.EDITING],
+  ['CreateFadesBasedOnPreset', PermissionGroup.EDITING],
+  ['ConsolidateClip', PermissionGroup.EDITING],
+  ['Spot', PermissionGroup.EDITING],
+  ['SpotClipsByID', PermissionGroup.EDITING],
+  ['CreateAudioClips', PermissionGroup.EDITING],
+  ['RenameSelectedClip', PermissionGroup.EDITING],
+  ['RenameTargetClip', PermissionGroup.EDITING],
+  ['GroupClips', PermissionGroup.EDITING],
+  ['UngroupClips', PermissionGroup.EDITING],
+  ['UngroupAllClips', PermissionGroup.EDITING],
+  ['RegroupClips', PermissionGroup.EDITING],
+  ['RepeatSelection', PermissionGroup.EDITING],
+  ['DuplicateSelection', PermissionGroup.EDITING],
+  ['UndoAll', PermissionGroup.EDITING],
+  ['RedoAll', PermissionGroup.EDITING],
+  ['ClearUndoQueue', PermissionGroup.EDITING],
 
   // Memory locations/markers
-  [CommandId.ClearMemoryLocation, PermissionGroup.MEMORY],
-  [CommandId.EditMemoryLocation, PermissionGroup.MEMORY],
-  [CommandId.CreateMemoryLocation, PermissionGroup.MEMORY],
-  [CommandId.SelectMemoryLocation, PermissionGroup.MEMORY],
-  [CommandId.ClearAllMemoryLocations, PermissionGroup.MEMORY],
+  ['ClearMemoryLocation', PermissionGroup.MEMORY],
+  ['EditMemoryLocation', PermissionGroup.MEMORY],
+  ['CreateMemoryLocation', PermissionGroup.MEMORY],
+  ['ClearAllMemoryLocations', PermissionGroup.MEMORY],
+  ['SetMemoryLocationsManageMode', PermissionGroup.MEMORY],
 
   // Track state
-  [CommandId.SetTrackRecordEnableState, PermissionGroup.TRACK_STATE],
+  ['SetTrackRecordEnableState', PermissionGroup.TRACK_STATE],
+  ['SetTrackRecordSafeEnableState', PermissionGroup.TRACK_STATE],
+  ['SetTrackSoloSafeState', PermissionGroup.TRACK_STATE],
+  ['SetTrackInputMonitorState', PermissionGroup.TRACK_STATE],
+  ['SetTrackSmartDspState', PermissionGroup.TRACK_STATE],
+  ['SetTrackDSPModeSafeState', PermissionGroup.TRACK_STATE],
+  ['SetTrackHiddenState', PermissionGroup.TRACK_STATE],
+  ['SetTrackInactiveState', PermissionGroup.TRACK_STATE],
+  ['SetTrackFrozenState', PermissionGroup.TRACK_STATE],
+  ['SetTrackOnlineState', PermissionGroup.TRACK_STATE],
 
   // Track structure
-  [CommandId.CreateNewTracks, PermissionGroup.TRACK_STRUCTURE],
-  [CommandId.DeleteTracks, PermissionGroup.TRACK_STRUCTURE],
-  [CommandId.CreateSignalPath, PermissionGroup.TRACK_STRUCTURE],
-  [CommandId.DeleteSignalPaths, PermissionGroup.TRACK_STRUCTURE],
-  [CommandId.SetTrackMainOutputAssignments, PermissionGroup.TRACK_STRUCTURE],
-  [CommandId.ClearTrackMainOutputAssignments, PermissionGroup.TRACK_STRUCTURE],
+  ['CreateNewTracks', PermissionGroup.TRACK_STRUCTURE],
+  ['DeleteTracks', PermissionGroup.TRACK_STRUCTURE],
+  ['RenameTargetTrack', PermissionGroup.TRACK_STRUCTURE],
+  ['SetTrackTimebase', PermissionGroup.TRACK_STRUCTURE],
+  ['CreateSignalPath', PermissionGroup.TRACK_STRUCTURE],
+  ['DeleteSignalPaths', PermissionGroup.TRACK_STRUCTURE],
+  ['SetTrackMainOutputAssignments', PermissionGroup.TRACK_STRUCTURE],
+  ['ClearTrackMainOutputAssignments', PermissionGroup.TRACK_STRUCTURE],
 
   // Session operations
-  [CommandId.CreateSession, PermissionGroup.SESSION],
-  [CommandId.OpenSession, PermissionGroup.SESSION],
-  [CommandId.CloseSession, PermissionGroup.SESSION],
-  [CommandId.SaveSession, PermissionGroup.SESSION],
-  [CommandId.SaveSessionAs, PermissionGroup.SESSION],
+  ['CreateSession', PermissionGroup.SESSION],
+  ['OpenSession', PermissionGroup.SESSION],
+  ['CloseSession', PermissionGroup.SESSION],
+  ['SaveSession', PermissionGroup.SESSION],
+  ['SaveSessionAs', PermissionGroup.SESSION],
+  ['Import', PermissionGroup.SESSION],
+  ['ImportAudioToClipList', PermissionGroup.SESSION],
+  ['ImportVideo', PermissionGroup.SESSION],
+  ['UpdateVideo', PermissionGroup.SESSION],
+  ['RefreshTargetAudioFiles', PermissionGroup.SESSION],
+  ['RefreshAllModifiedAudioFiles', PermissionGroup.SESSION],
+  ['SetSessionAudioFormat', PermissionGroup.SESSION],
+  ['SetSessionBitDepth', PermissionGroup.SESSION],
+  ['SetSessionInterleavedState', PermissionGroup.SESSION],
+  ['SetSessionTimeCodeRate', PermissionGroup.SESSION],
+  ['SetSessionFeetFramesRate', PermissionGroup.SESSION],
+  ['SetSessionAudioRatePullSettings', PermissionGroup.SESSION],
+  ['SetSessionVideoRatePullSettings', PermissionGroup.SESSION],
+  ['SetSessionStartTime', PermissionGroup.SESSION],
+  ['SetSessionLength', PermissionGroup.SESSION],
 
   // Export operations
-  [CommandId.ExportClipsAsFiles, PermissionGroup.EXPORT],
-  [CommandId.ExportMix, PermissionGroup.EXPORT],
-  [CommandId.ExportSessionInfoAsText, PermissionGroup.EXPORT],
+  ['ExportClipsAsFiles', PermissionGroup.EXPORT],
+  ['ExportMix', PermissionGroup.EXPORT],
+  ['ExportSessionInfoAsText', PermissionGroup.EXPORT],
+  ['ExportSelectedTracksAsAAFOMF', PermissionGroup.EXPORT],
+  ['BounceTrack', PermissionGroup.EXPORT],
+  ['WriteSelectedTranscriptionToJSONFile', PermissionGroup.EXPORT],
 
   // Recording
-  [CommandId.SetRecordMode, PermissionGroup.RECORDING],
-  [CommandId.ToggleRecordEnable, PermissionGroup.RECORDING],
-  [CommandId.RecordHalfSpeed, PermissionGroup.RECORDING],
+  ['SetRecordMode', PermissionGroup.RECORDING],
+  ['ToggleRecordEnable', PermissionGroup.RECORDING],
+  ['RecordHalfSpeed', PermissionGroup.RECORDING],
 ]);
 
 /**
- * Commands that are always read-only (queries, playback control)
- * These are always allowed and don't require any permissions
+ * Commands that are always allowed: queries, playback control, and view or
+ * selection state that does not change session content.
  */
-export const READ_ONLY_COMMANDS = new Set<number>([
-  CommandId.RegisterConnection,
-  CommandId.GetPTSLVersion,
-  CommandId.GetSessionName,
-  CommandId.GetSessionPath,
-  CommandId.GetSessionSampleRate,
-  CommandId.GetSessionBitDepth,
-  CommandId.GetSessionTimeCodeRate,
-  CommandId.GetSessionStartTime,
-  CommandId.GetSessionLength,
-  CommandId.GetMainCounterFormat,
-  CommandId.GetTrackList,
-  CommandId.SelectTracksByName,
-  CommandId.GetPlaybackMode,
-  CommandId.GetRecordMode,
-  CommandId.GetTransportState,
-  CommandId.TogglePlayState,
-  CommandId.PlayHalfSpeed,
-  CommandId.GetEditMode,
-  CommandId.GetEditTool,
-  CommandId.GetTimelineSelection,
-  CommandId.GetMemoryLocations,
-  CommandId.SelectMemoryLocation,
-  CommandId.Undo,
-  CommandId.Redo,
-  CommandId.GetClipList,
-  CommandId.GetTrackPlaylists,
-  CommandId.GetPlaylistElements,
-  CommandId.GetFileLocation,
-  CommandId.GetTrackMainOutputAssignments,
-  CommandId.Copy,
-  CommandId.GetMemoryLocations,
-  CommandId.SetTrackMuteState,
-  CommandId.SetTrackSoloState,
-  CommandId.SetTrackColor,
-  CommandId.SetTrackHeight,
-  CommandId.GetColorPalette,
-  CommandId.SetTimelineSelection,
-  CommandId.SetEditTool,
-  CommandId.SetPlaybackMode,
+export const READ_ONLY_COMMANDS = new Set<string>([
+  // Connection / general
+  'RegisterConnection',
+  'GetPTSLVersion',
+  'HostReadyCheck',
+  'GetTaskStatus',
+  'GetDynamicProperties',
+  'ShowRendererWindow',
+
+  // Session queries
+  'GetSessionName',
+  'GetSessionPath',
+  'GetSessionIDs',
+  'GetSessionAudioFormat',
+  'GetSessionSampleRate',
+  'GetSessionBitDepth',
+  'GetSessionInterleavedState',
+  'GetSessionTimeCodeRate',
+  'GetSessionFeetFramesRate',
+  'GetSessionAudioRatePullSettings',
+  'GetSessionVideoRatePullSettings',
+  'GetSessionStartTime',
+  'GetSessionLength',
+  'GetSessionSystemDelayInfo',
+  'GetMainCounterFormat',
+  'GetSubCounterFormat',
+  'GetFileLocation',
+  'GetMediaFileInfo',
+  'GetExportMixSourceList',
+  'GetMonitorOutputPath',
+  'GetRendererOutSignalPath',
+
+  // Tracks
+  'GetTrackList',
+  'GetTrackPlaylists',
+  'GetTrackMainOutputAssignments',
+  'GetColorPalette',
+  'SelectTracksByName',
+  'SetTrackMuteState',
+  'SetTrackSoloState',
+  'SetTrackColor',
+  'SetTrackHeight',
+  'SetTrackOpenState',
+
+  // Transport
+  'GetPlaybackMode',
+  'GetRecordMode',
+  'GetTransportState',
+  'GetTransportArmed',
+  'TogglePlayState',
+  'PlayHalfSpeed',
+  'SetPlaybackMode',
+
+  // Edit tools, modes, counters, zoom
+  'GetEditMode',
+  'GetEditTool',
+  'GetEditModeOptions',
+  'SetEditMode',
+  'SetEditTool',
+  'SetEditModeOptions',
+  'SetMainCounterFormat',
+  'SetSubCounterFormat',
+  'RecallZoomPreset',
+
+  // Selection
+  'GetTimelineSelection',
+  'SetTimelineSelection',
+  'GetEditSelection',
+  'SelectAllClipsOnTrack',
+  'ExtendSelectionToTargetTracks',
+  'Copy',
+  'CopySpecial',
+  'Undo',
+  'Redo',
+
+  // Memory locations (read / navigate)
+  'GetMemoryLocations',
+  'GetMemoryLocationsManageMode',
+  'SelectMemoryLocation',
+
+  // Clips
+  'GetClipList',
+
+  // Time arithmetic
+  'GetTimeAsType',
+  'SubtractLocations',
+  'AddLengthToLocation',
+  'SubtractPositions',
+  'AddLengthToPosition',
+
+  // Batch jobs and events (the commands inside a batch are still checked individually)
+  'CreateBatchJob',
+  'GetBatchJobStatus',
+  'CompleteBatchJob',
+  'CancelBatchJob',
+  'SubscribeToEvents',
+  'PollEvents',
+  'UnsubscribeFromEvents',
 ]);
 
 /**
  * Get the permission group for a command (if any)
  */
-export function getCommandPermissionGroup(commandId: number): PermissionGroup | null {
-  return COMMAND_PERMISSION_GROUPS.get(commandId) || null;
+export function getCommandPermissionGroup(commandName: string): PermissionGroup | null {
+  return COMMAND_PERMISSION_GROUPS.get(commandName) || null;
 }
 
 /**
  * Check if a command is read-only (always allowed)
  */
-export function isReadOnlyCommand(commandId: number): boolean {
-  return READ_ONLY_COMMANDS.has(commandId);
+export function isReadOnlyCommand(commandName: string): boolean {
+  return READ_ONLY_COMMANDS.has(commandName);
 }
 
 /**
  * Check if a command is an export command
  */
-export function isExportCommand(commandId: number): boolean {
-  return COMMAND_PERMISSION_GROUPS.get(commandId) === PermissionGroup.EXPORT;
+export function isExportCommand(commandName: string): boolean {
+  return COMMAND_PERMISSION_GROUPS.get(commandName) === PermissionGroup.EXPORT;
 }
 
-// Legacy compatibility - keep old enums/functions for backwards compatibility
-/**
- * @deprecated Use PermissionGroup instead
- */
-export enum PermissionLevel {
-  READ_ONLY = 0,
-  NON_DESTRUCTIVE = 1,
-  EXPORT = 2,
-  DESTRUCTIVE = 3,
-}
+const CID_PREFIX = 'CId_';
 
 /**
- * @deprecated Use getCommandPermissionGroup instead
+ * Name <-> id map for every command in the loaded PTSL.proto.
+ *
+ * PTSL renamed every command in 2025.06 (`GetTrackList` -> `CId_GetTrackList`)
+ * and kept the old names as aliases, but commands added since then exist only
+ * with the prefix. Lookups therefore accept the prefixed name, the legacy alias,
+ * and the bare name.
  */
-export function getCommandPermissionLevel(commandId: number): PermissionLevel {
-  if (isReadOnlyCommand(commandId)) {
-    return PermissionLevel.READ_ONLY;
-  }
+export class CommandRegistry {
+  private idsByName = new Map<string, number>();
+  private canonicalById = new Map<number, string>();
 
-  const group = getCommandPermissionGroup(commandId);
-  if (!group) {
-    return PermissionLevel.READ_ONLY;
-  }
-
-  // Map groups to legacy levels
-  switch (group) {
-    case PermissionGroup.EXPORT:
-      return PermissionLevel.EXPORT;
-    case PermissionGroup.SESSION:
-    case PermissionGroup.RECORDING:
-    case PermissionGroup.TRACK_STRUCTURE:
-      return PermissionLevel.DESTRUCTIVE;
-    case PermissionGroup.CLIPBOARD:
-      // Cut/Clear are destructive, Copy/Paste depend on context
-      if (commandId === CommandId.Copy) {
-        return PermissionLevel.NON_DESTRUCTIVE;
+  constructor(enumValues: ReadonlyArray<{ name: string; number: number }>) {
+    // Names declared in the proto win over derived bare names.
+    for (const { name, number } of enumValues) {
+      this.idsByName.set(name, number);
+    }
+    for (const { name, number } of enumValues) {
+      const isPrefixed = name.startsWith(CID_PREFIX);
+      const bare = isPrefixed ? name.slice(CID_PREFIX.length) : name;
+      if (!this.idsByName.has(bare)) {
+        this.idsByName.set(bare, number);
       }
-      return PermissionLevel.DESTRUCTIVE;
-    default:
-      return PermissionLevel.NON_DESTRUCTIVE;
+      if (isPrefixed || !this.canonicalById.has(number)) {
+        this.canonicalById.set(number, bare);
+      }
+    }
   }
-}
 
-/**
- * Check if a command is a write operation (legacy compatibility)
- * @deprecated Use getCommandPermissionGroup instead
- */
-export function isWriteCommand(commandId: number): boolean {
-  return !isReadOnlyCommand(commandId);
+  /** Resolve any accepted spelling of a command name to its id. */
+  resolve(name: string): number | undefined {
+    return this.idsByName.get(name.trim());
+  }
+
+  /** The canonical (unprefixed) name for a command id. */
+  canonicalName(commandId: number): string | undefined {
+    return this.canonicalById.get(commandId) ?? (CommandId as any)[commandId];
+  }
+
+  /** All canonical command names, sorted. */
+  names(): string[] {
+    return Array.from(new Set(this.canonicalById.values())).sort();
+  }
+
+  /** Close matches for a mistyped command name. */
+  suggest(name: string, limit: number = 5): string[] {
+    const needle = name.trim().replace(new RegExp(`^${CID_PREFIX}`), '').toLowerCase();
+    if (!needle) return [];
+    return this.names()
+      .filter((n) => n.toLowerCase().includes(needle) || needle.includes(n.toLowerCase()))
+      .slice(0, limit);
+  }
+
+  /** Commands the proto defines that the permission policy does not classify. */
+  unclassified(): string[] {
+    return this.names().filter((n) => !READ_ONLY_COMMANDS.has(n) && !COMMAND_PERMISSION_GROUPS.has(n));
+  }
 }
