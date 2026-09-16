@@ -16,7 +16,9 @@ export const trackTools = [
   },
   {
     name: 'select_tracks',
-    description: 'Select tracks by name in Pro Tools',
+    description:
+      'Select tracks by name in Pro Tools. Replaces the current selection unless selection_mode says otherwise. ' +
+      'Note that edits (cut, fades, grouping) act on the EDIT selection, which follows the track selection only while "Link Track and Edit Selection" is on; the edit tools take track_names to handle this.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -24,6 +26,11 @@ export const trackTools = [
           type: 'array',
           items: { type: 'string' },
           description: 'Array of track names to select',
+        },
+        selection_mode: {
+          type: 'string',
+          enum: ['SMode_Replace', 'SMode_Add', 'SMode_Subtract'],
+          description: 'Replace the selection (default), add to it, or subtract from it.',
         },
       },
       required: ['track_names'],
@@ -241,7 +248,7 @@ export async function handleTrackTool(
     case 'get_track_list':
       return await getTrackList(client);
     case 'select_tracks':
-      return await selectTracks(client, args.track_names);
+      return await selectTracks(client, args.track_names, args.selection_mode);
     case 'set_track_mute':
       return await setTrackMute(client, args.track_names, args.muted);
     case 'set_track_solo':
@@ -331,10 +338,12 @@ async function getTrackList(client: PTSLClient) {
  *   }
  * }
  */
-async function selectTracks(client: PTSLClient, trackNames: string[]) {
+async function selectTracks(client: PTSLClient, trackNames: string[], selectionMode?: string) {
   try {
+    // State the mode explicitly rather than relying on Pro Tools' default.
     const requestBody = {
-      track_names: trackNames,  // Fixed: was track_name_list
+      track_names: trackNames,
+      selection_mode: selectionMode || 'SMode_Replace',
     };
 
     const response = await client.sendRequest(CommandId.SelectTracksByName, requestBody);
@@ -868,7 +877,14 @@ async function setTrackHeight(client: PTSLClient, trackNames: string[], height: 
 async function routeTrackOutput(client: PTSLClient, action: string, trackNames: string[], signalpathIds?: string[]) {
   try {
     if (action === 'get') {
-      const response = await client.sendRequest(CommandId.GetTrackMainOutputAssignments, { track_names: trackNames });
+      // GetTrackMainOutputAssignments takes only track_ids; a track_names field is silently ignored.
+      const tracks = await fetchTracks(client);
+      const missing = trackNames.filter((name) => !tracks.some((t) => t.name === name));
+      if (missing.length > 0) {
+        return { content: [{ type: 'text', text: `No track named ${missing.map((n) => `"${n}"`).join(', ')} exists.` }], isError: true };
+      }
+      const trackIds = tracks.filter((t) => trackNames.includes(t.name)).map((t) => t.id);
+      const response = await client.sendRequest(CommandId.GetTrackMainOutputAssignments, { track_ids: trackIds });
       if (response.header?.status === 'Failed') return ptslError('Failed to get output assignments', response);
       return { content: [{ type: 'text', text: `Output assignments:\n\`\`\`json\n${JSON.stringify(response.response_body || {}, null, 2)}\n\`\`\`` }] };
     }

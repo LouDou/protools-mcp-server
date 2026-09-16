@@ -8,6 +8,11 @@ import os from 'os';
 
 const execAsync = promisify(exec);
 
+/** Address a GetTrackList entry by id when it has one (ids survive renames), else by name. */
+function trackAddress(track: any): { track_ids: string[] } | { track_names: string[] } {
+  return track.id ? { track_ids: [track.id] } : { track_names: [track.name] };
+}
+
 /**
  * Audio analysis MCP tools
  */
@@ -193,9 +198,10 @@ async function analyzeAudio(
 
     // Step 4: Solo track if in isolated mode
     if (mode === 'isolated' && targetTrack) {
+      // Tracks are addressed by id (or name); PTSL has no track-number field here.
       await client.sendRequest(CommandId.SetTrackSoloState, {
-        track_number_list: [targetTrack.number],
-        bool_list: [true],
+        ...trackAddress(targetTrack),
+        enabled: true,
       });
     }
 
@@ -402,11 +408,11 @@ async function analyzeAudio(
   } finally {
     // Step 9: Cleanup - always run, even if there was an error
     try {
-      // Unsolo track if it was soloed
-      if (mode === 'isolated' && targetTrack) {
+      // Unsolo track if this tool soloed it (leave a track the user had soloed alone)
+      if (mode === 'isolated' && targetTrack && !targetTrack.track_attributes?.is_soloed) {
         await client.sendRequest(CommandId.SetTrackSoloState, {
-          track_number_list: [targetTrack.number],
-          bool_list: [false],
+          ...trackAddress(targetTrack),
+          enabled: false,
         });
       }
 

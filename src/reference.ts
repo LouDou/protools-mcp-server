@@ -97,8 +97,12 @@ The following have no PTSL command and must be done by hand in PT:
 - **RecordHalfSpeed**: Record at half speed
 
 ### Editing Workflow
-Editing operations work on selected tracks within a timeline selection:
-1. Select tracks using \`select_tracks\` (by name)
+Editing operations act on the **edit** selection, which follows the track selection only while "Link Track and Edit Selection" is on (see *Fades follow the edit selection* below). The simplest reliable way is to give the edit tool the tracks and range directly — \`cut\`, \`copy\`, \`clear\` and \`paste\` take \`track_names\`, \`start\` and \`end\`, and link the selections for the duration:
+\`\`\`json
+{ "track_names": ["Vox"], "start": "48000", "end": "96000" }
+\`\`\`
+Called without them, they act on the current edit selection, as set by:
+1. Select tracks using \`select_tracks\` (by name; replaces the selection by default)
 2. Set timeline selection (in/out points) using \`set_timeline_selection\`
 3. Perform editing operations: \`cut\`, \`copy\`, \`clear\`
 4. Move timeline position or select different tracks

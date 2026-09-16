@@ -43,34 +43,50 @@ export const editingTools = [
   },
   {
     name: 'cut',
-    description: 'Cut the selected content on selected tracks within the timeline selection. Use select_tracks and set_timeline_selection first.',
+    description: 'Cut the content in the edit selection. With track_names and start/end it selects exactly those tracks and that range first, linking track and edit selection for the duration (without the link, Pro Tools acts on wherever the edit selection last was, and still reports success). Without them it acts on the current edit selection.',
     inputSchema: {
       type: 'object',
-      properties: {},
+      properties: {
+        track_names: { type: 'array', items: { type: 'string' }, description: 'Optional: run on exactly these tracks. Needs start (and end).' },
+        start: { type: 'string', description: 'Optional: range start (samples, or any format set_timeline_selection accepts)' },
+        end: { type: 'string', description: 'Optional: range end' },
+      },
     },
   },
   {
     name: 'copy',
-    description: 'Copy the selected content on selected tracks within the timeline selection. Use select_tracks and set_timeline_selection first.',
+    description: 'Copy the content in the edit selection. With track_names and start/end it selects exactly those tracks and that range first, linking track and edit selection for the duration (without the link, Pro Tools acts on wherever the edit selection last was, and still reports success). Without them it acts on the current edit selection.',
     inputSchema: {
       type: 'object',
-      properties: {},
+      properties: {
+        track_names: { type: 'array', items: { type: 'string' }, description: 'Optional: run on exactly these tracks. Needs start (and end).' },
+        start: { type: 'string', description: 'Optional: range start (samples, or any format set_timeline_selection accepts)' },
+        end: { type: 'string', description: 'Optional: range end' },
+      },
     },
   },
   {
     name: 'paste',
-    description: 'Paste previously copied/cut content at the current timeline position on selected tracks.',
+    description: 'Paste previously copied/cut content at the edit selection. With track_names and start/end it selects exactly those tracks and that range first, linking track and edit selection for the duration (without the link, Pro Tools acts on wherever the edit selection last was, and still reports success). Without them it acts on the current edit selection. For paste, end defaults to start (an insertion point).',
     inputSchema: {
       type: 'object',
-      properties: {},
+      properties: {
+        track_names: { type: 'array', items: { type: 'string' }, description: 'Optional: run on exactly these tracks. Needs start (and end).' },
+        start: { type: 'string', description: 'Optional: range start (samples, or any format set_timeline_selection accepts)' },
+        end: { type: 'string', description: 'Optional: range end' },
+      },
     },
   },
   {
     name: 'clear',
-    description: 'Clear (delete) the selected content on selected tracks within the timeline selection without copying to clipboard.',
+    description: 'Clear (delete) the content in the edit selection without copying it to the clipboard. With track_names and start/end it selects exactly those tracks and that range first, linking track and edit selection for the duration (without the link, Pro Tools acts on wherever the edit selection last was, and still reports success). Without them it acts on the current edit selection.',
     inputSchema: {
       type: 'object',
-      properties: {},
+      properties: {
+        track_names: { type: 'array', items: { type: 'string' }, description: 'Optional: run on exactly these tracks. Needs start (and end).' },
+        start: { type: 'string', description: 'Optional: range start (samples, or any format set_timeline_selection accepts)' },
+        end: { type: 'string', description: 'Optional: range end' },
+      },
     },
   },
   {
@@ -149,13 +165,13 @@ export async function handleEditingTool(
     case 'get_timeline_selection':
       return await getTimelineSelection(client, args.location_type || 'TLType_Samples');
     case 'cut':
-      return await performEdit(client, CommandId.Cut, 'Cut');
+      return await clipboardEdit(client, args, CommandId.Cut, 'Cut', PermissionGroup.CLIPBOARD);
     case 'copy':
-      return await performEdit(client, CommandId.Copy, 'Copy');
+      return await clipboardEdit(client, args, CommandId.Copy, 'Copy', null);
     case 'paste':
-      return await performEdit(client, CommandId.Paste, 'Paste');
+      return await clipboardEdit(client, args, CommandId.Paste, 'Paste', PermissionGroup.CLIPBOARD);
     case 'clear':
-      return await performEdit(client, CommandId.Clear, 'Clear');
+      return await clipboardEdit(client, args, CommandId.Clear, 'Clear', PermissionGroup.CLIPBOARD);
     case 'create_fade':
       return await createFade(client, args);
     case 'group_clips':
@@ -313,9 +329,9 @@ function sampleRange(args: any): { inTime: bigint; outTime: bigint } | string {
 }
 
 /**
- * Run an edit on exactly these tracks over a sample range.
+ * Run an edit on exactly these tracks over a range.
  *
- * Commands such as CreateFadesBasedOnPreset and GroupClips act on the EDIT
+ * Commands such as CreateFadesBasedOnPreset, GroupClips and Cut act on the EDIT
  * selection, which follows SelectTracksByName only while "Link Track and Edit
  * Selection" is on; with it off they act wherever the edit selection last was
  * and still report success. So:
@@ -323,28 +339,39 @@ function sampleRange(args: any): { inTime: bigint; outTime: bigint } | string {
  * 2. Replace the track selection with exactly the requested tracks.
  * 3. Select the range, then run the edit.
  *
+ * Times in whole samples are sent as TLType_Samples; other formats (timecode,
+ * bars|beats) are passed through for Pro Tools to interpret, as
+ * set_timeline_selection does. `requires` is the permission group the edit
+ * needs, or null for a selection-only or read-only operation.
+ *
  * `edit` pushes its report onto `lines` and returns whether it succeeded.
  */
-async function onEditSelection(
+export async function onEditSelection(
   client: PTSLClient,
   operation: string,
   trackNames: string[],
-  inTime: bigint,
-  outTime: bigint,
+  range: { start: string; end: string },
+  requires: PermissionGroup | null,
   edit: (lines: string[]) => Promise<boolean>
 ): Promise<ToolResult> {
   if (trackNames.length === 0) {
     return failure('Provide track_names.');
   }
-  if (outTime <= inTime) {
-    return failure(`The range ${inTime}–${outTime} is empty.`);
+  const start = String(range.start ?? '').trim();
+  const end = String(range.end ?? '').trim();
+  if (!start || !end) {
+    return failure('Provide start and end for the range.');
+  }
+  const inSamples = /^\d+$/.test(start) && /^\d+$/.test(end);
+  if (inSamples && BigInt(end) < BigInt(start)) {
+    return failure(`The range ${start}–${end} ends before it starts.`);
   }
 
   // Fail before touching the user's selection or options if the edit itself would be refused.
-  if (!client.isPermissionGroupAllowed(PermissionGroup.EDITING)) {
+  if (requires && !client.isPermissionGroupAllowed(requires)) {
     return failure(
-      `Permission denied: ${operation} requires the 'editing' permission group. ` +
-      'Set ALLOW_WRITES=editing (or add it to the existing list) to enable it.'
+      `Permission denied: ${operation} requires the '${requires}' permission group. ` +
+      `Set ALLOW_WRITES=${requires} (or add it to the existing list) to enable it.`
     );
   }
 
@@ -371,9 +398,9 @@ async function onEditSelection(
       selection_mode: 'SMode_Replace',
     });
     await sendStep(client, 'SetTimelineSelection', CommandId.SetTimelineSelection, {
-      in_time: inTime.toString(),
-      out_time: outTime.toString(),
-      location_type: 'TLType_Samples',
+      in_time: start,
+      out_time: end,
+      ...(inSamples ? { location_type: 'TLType_Samples' } : {}),
     });
 
     ok = await edit(lines);
@@ -411,7 +438,8 @@ async function createFade(client: PTSLClient, args: any): Promise<ToolResult> {
   }
 
   const trackNames: string[] = args.track_names || [];
-  return onEditSelection(client, 'creating fades', trackNames, inTime, outTime, async (lines) => {
+  const fadeRange = { start: inTime.toString(), end: outTime.toString() };
+  return onEditSelection(client, 'creating fades', trackNames, fadeRange, PermissionGroup.EDITING, async (lines) => {
     const fadeBody: any = { auto_adjust_bounds: args.auto_adjust_bounds ?? true };
     if (args.fade_preset_name) {
       fadeBody.fade_preset_name = args.fade_preset_name;
@@ -454,8 +482,12 @@ async function groupClips(client: PTSLClient, args: any): Promise<ToolResult> {
   if (typeof range === 'string') {
     return failure(range);
   }
+  if (range.outTime <= range.inTime) {
+    return failure(`The range ${args.start}–${args.end} is empty.`);
+  }
   const trackNames: string[] = args.track_names || [];
-  return onEditSelection(client, 'grouping clips', trackNames, range.inTime, range.outTime, async (lines) => {
+  const groupRange = { start: range.inTime.toString(), end: range.outTime.toString() };
+  return onEditSelection(client, 'grouping clips', trackNames, groupRange, PermissionGroup.EDITING, async (lines) => {
     const before = await selectedTrackListing(client);
     await sendStep(client, 'GroupClips', CommandId.GroupClips);
     const after = await selectedTrackListing(client);
@@ -512,6 +544,32 @@ async function selectedTrackListing(client: PTSLClient): Promise<string | null> 
   } catch {
     return null;
   }
+}
+
+/**
+ * Cut, copy, paste or clear. With track_names and a range, run on exactly those
+ * tracks via onEditSelection; otherwise act on the current edit selection.
+ */
+async function clipboardEdit(
+  client: PTSLClient,
+  args: any,
+  commandId: number,
+  commandName: string,
+  requires: PermissionGroup | null
+): Promise<any> {
+  const trackNames: string[] = Array.isArray(args.track_names) ? args.track_names : [];
+  if (trackNames.length === 0) {
+    if (args.start !== undefined || args.end !== undefined) {
+      return failure('start and end need track_names as well.');
+    }
+    return performEdit(client, commandId, commandName);
+  }
+  const range = { start: args.start, end: commandName === 'Paste' ? (args.end ?? args.start) : args.end };
+  return onEditSelection(client, commandName.toLowerCase(), trackNames, range, requires, async (lines) => {
+    await sendStep(client, commandName, commandId);
+    lines.push(`${commandName} done on ${trackNames.join(', ')} over ${range.start}–${range.end}.`);
+    return true;
+  });
 }
 
 /**

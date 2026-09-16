@@ -1,8 +1,6 @@
 import { PTSLClient } from '../grpc/client.js';
 import { CommandId } from '../grpc/commands.js';
-import * as fs from 'fs/promises';
-import * as path from 'path';
-import * as os from 'os';
+import { onEditSelection } from './editing.js';
 
 /**
  * Timeline Tool
@@ -145,12 +143,15 @@ interface ClipInstance {
   startTime: string;
   endTime: string;
   duration: string;
+  muted: boolean;
+  isGroup: boolean;  // a clip group, listed as "<track>.grp"
 }
 
 interface TrackMap {
   name: string;
-  type: string;  // "Audio Track", "Aux Track", "Master Track", etc.
+  format: string;  // channel format from the export, e.g. "Mono", "Stereo"; "" if not given
   clips: ClipInstance[];
+  fadeCount: number;  // fade and crossfade rows, which are not clips
 }
 
 interface SessionCache {
@@ -227,13 +228,7 @@ export async function handleTimelineTool(
  */
 export async function refreshProToolsIndex(client: PTSLClient) {
   try {
-    // Generate temporary file path
-    const tmpDir = os.tmpdir();
-    const exportPath = path.join(tmpDir, `pt_export_${Date.now()}.txt`);
-
-    console.error(`Exporting session info to: ${exportPath}`);
-
-    // Call ExportSessionInfoAsText
+    // Returned as a string: nothing is written to disk
     const response = await client.sendRequest(CommandId.ExportSessionInfoAsText, {
       include_file_list: false,
       include_clip_list: false,
@@ -246,8 +241,7 @@ export async function refreshProToolsIndex(client: PTSLClient) {
       fade_handling_type: 'FHType_ShowCrossfades',
       location_type: 'TLType_TimeCode',  // Use timecode format
       text_as_file_format: 'TFFormat_UTF8',
-      output_type: 'ESIOType_File',
-      output_path: exportPath,
+      output_type: 'ESIOType_String',
     });
 
     if (response.header?.status === 'Failed') {
@@ -266,11 +260,7 @@ export async function refreshProToolsIndex(client: PTSLClient) {
       };
     }
 
-    // Read the exported file
-    const fileContent = await fs.readFile(exportPath, 'utf8');
-
-    // Parse the file
-    const parsedData = parseSessionExport(fileContent);
+    const parsedData = parseSessionExport(response.response_body?.session_info ?? '');
 
     // Update the global cache
     sessionCache = {
@@ -279,20 +269,17 @@ export async function refreshProToolsIndex(client: PTSLClient) {
       lastSync: new Date(),
     };
 
-    // Clean up the temp file
-    await fs.unlink(exportPath).catch(() => {
-      // Ignore errors if file doesn't exist
-    });
-
     const audioTrackCount = parsedData.tracks.length;
     const totalClips = parsedData.tracks.reduce((sum, t) => sum + t.clips.length, 0);
+    const totalFades = parsedData.tracks.reduce((sum, t) => sum + t.fadeCount, 0);
 
     return {
       content: [
         {
           type: 'text',
           text: `Timeline index refreshed successfully.\n\n` +
-                `Found ${audioTrackCount} audio tracks with a total of ${totalClips} clips.\n\n` +
+                `Found ${audioTrackCount} audio tracks with a total of ${totalClips} clips` +
+                `${totalFades ? ` (plus ${totalFades} fade${totalFades === 1 ? "" : "s"}, not counted as clips)` : ''}.\n\n` +
                 `**Note:** MIDI clips are not included due to PTSL API limitations.\n\n` +
                 `Last sync: ${sessionCache.lastSync?.toISOString()}`,
         },
@@ -365,7 +352,7 @@ async function getTimelineTracks(args: any, client?: PTSLClient) {
       const track = paginatedTracks[i];
       const index = start + i + 1;
       resultText += `${index}. **${track.name}**\n`;
-      resultText += `   Type: ${track.type}\n`;
+      if (track.format) resultText += `   Format: ${track.format}\n`;
       resultText += `   Clips: ${track.clips.length}\n\n`;
     }
 
@@ -437,6 +424,8 @@ async function getTimelineClips(args: any, client?: PTSLClient) {
       startTime: string;
       endTime: string;
       duration: string;
+      muted: boolean;
+      isGroup: boolean;
     }
 
     let allClips: ClipWithTrack[] = [];
@@ -454,6 +443,8 @@ async function getTimelineClips(args: any, client?: PTSLClient) {
           startTime: clip.startTime,
           endTime: clip.endTime,
           duration: clip.duration,
+          muted: clip.muted,
+          isGroup: clip.isGroup,
         });
       }
     }
@@ -502,7 +493,7 @@ async function getTimelineClips(args: any, client?: PTSLClient) {
     for (let i = 0; i < paginatedClips.length; i++) {
       const clip = paginatedClips[i];
       const index = start + i + 1;
-      resultText += `${index}. **${clip.clipName}**\n`;
+      resultText += `${index}. **${clip.clipName}**${clipFlags(clip)}\n`;
       resultText += `   Track: ${clip.trackName}\n`;
       resultText += `   Time: ${clip.startTime} - ${clip.endTime}\n`;
       resultText += `   Duration: ${clip.duration}\n\n`;
@@ -581,7 +572,7 @@ async function searchTimeline(query: string, scope: string = 'all', client?: PTS
           track.name.toLowerCase().includes(lowerQuery)
         ).map(track => ({
           name: track.name,
-          type: track.type,
+          format: track.format,
           clipCount: track.clips.length,
         }));
       }
@@ -600,6 +591,8 @@ async function searchTimeline(query: string, scope: string = 'all', client?: PTS
               startTime: clip.startTime,
               endTime: clip.endTime,
               duration: clip.duration,
+              muted: clip.muted,
+              isGroup: clip.isGroup,
             });
           }
         }
@@ -651,7 +644,7 @@ async function searchTimeline(query: string, scope: string = 'all', client?: PTS
     if (results.tracks.length > 0) {
       resultText += `**Tracks (${results.tracks.length}):**\n`;
       for (const track of results.tracks) {
-        resultText += `- ${track.name} (${track.type}, ${track.clipCount} clips)\n`;
+        resultText += `- ${track.name} (${track.format ? `${track.format}, ` : ''}${track.clipCount} clips)\n`;
       }
       resultText += '\n';
     }
@@ -659,7 +652,7 @@ async function searchTimeline(query: string, scope: string = 'all', client?: PTS
     if (results.clips.length > 0) {
       resultText += `**Clips (${results.clips.length}):**\n`;
       for (const clip of results.clips) {
-        resultText += `- "${clip.clipName}" on track "${clip.trackName}"\n`;
+        resultText += `- "${clip.clipName}"${clipFlags(clip)} on track "${clip.trackName}"\n`;
         resultText += `  Time: ${clip.startTime} - ${clip.endTime} (duration: ${clip.duration})\n`;
       }
     }
@@ -721,49 +714,19 @@ async function selectClipOnTimeline(
       };
     }
 
-    // Step 2: Select the track
-    console.error(`Selecting track: ${trackName}...`);
-    const selectTrackResponse = await client.sendRequest(CommandId.SelectTracksByName, {
-      track_names: [trackName],
-    });
-
-    if (selectTrackResponse.header?.status === 'Failed') {
-      const errorJson = selectTrackResponse.response_error_json || '{}';
-      const errorData = JSON.parse(errorJson);
-      const errorMessages = errorData.errors?.map((e: any) => e.command_error_message).join(', ') || 'Unknown error';
-
-      return {
-        content: [
-          {
-            type: 'text',
-            text: `Failed to select track: ${errorMessages}`,
-          },
-        ],
-        isError: true,
-      };
-    }
-
-    // Step 3: Set timeline selection to the clip range
-    console.error(`Setting timeline selection: ${startTime} to ${endTime}...`);
-    const timelineResponse = await client.sendRequest(CommandId.SetTimelineSelection, {
-      in_time: startTime,
-      out_time: endTime,
-    });
-
-    if (timelineResponse.header?.status === 'Failed') {
-      const errorJson = timelineResponse.response_error_json || '{}';
-      const errorData = JSON.parse(errorJson);
-      const errorMessages = errorData.errors?.map((e: any) => e.command_error_message).join(', ') || 'Unknown error';
-
-      return {
-        content: [
-          {
-            type: 'text',
-            text: `Failed to set timeline selection: ${errorMessages}`,
-          },
-        ],
-        isError: true,
-      };
+    // Steps 2-3: select exactly this track and the clip's range. The edit
+    // selection only follows the track selection while "Link Track and Edit
+    // Selection" is on, so onEditSelection links them for the duration.
+    const selected = await onEditSelection(
+      client,
+      'selecting a clip',
+      [trackName],
+      { start: startTime, end: endTime },
+      null,
+      async () => true
+    );
+    if (selected.isError) {
+      return selected;
     }
 
     return {
@@ -795,99 +758,99 @@ async function selectClipOnTimeline(
 // Parser: Session Export Text File
 // ============================================================================
 
-enum ParserState {
-  IDLE,
-  TRACK_FOUND,
-  PARSING_EDL,
-}
-
 interface ParseResult {
   tracks: TrackMap[];
 }
 
+/** " (muted)", " (clip group)" etc. for a listed clip. */
+function clipFlags(clip: { muted: boolean; isGroup: boolean }): string {
+  const flags = [clip.isGroup ? 'clip group' : '', clip.muted ? 'muted' : ''].filter(Boolean);
+  return flags.length ? ` (${flags.join(', ')})` : '';
+}
+
+/** How Pro Tools names fade rows in a track listing; they are not clips. */
+const FADE_ROW_NAMES = new Set(['(fade in)', '(fade out)', '(cross fade)']);
+
+/** Pro Tools appends the channel format to the track name: "Vox (Stereo)". */
+const TRACK_FORMAT_SUFFIX = /\s*\((Mono|Stereo|[\d.]+)\)\s*$/;
+
 /**
- * Parses the Pro Tools session export text file.
+ * Parses the track listing of Pro Tools' "Session Info as Text" export.
  *
- * Example format:
+ * Example (tab separated):
  *
- * TRACK NAME:  Audio 1
+ * T R A C K  L I S T I N G
+ * TRACK NAME:	Vox (Stereo)
+ * ...
+ * CHANNEL 	EVENT   	CLIP NAME   	START TIME    	END TIME      	DURATION      	STATE
+ * 1       	1       	(fade in)   	00:00:01:00   	00:00:01:10   	00:00:00:10   	Unmuted
+ * 1       	2       	Verse       	00:00:01:10   	00:00:05:00   	00:00:03:20   	Unmuted
+ * 2       	1       	(fade in)   	...
  *
- * EVENT #	CLIP NAME	START TIME	END TIME	DURATION
- * 1	Clip1	01:00:00:00.00	01:00:05:00.00	00:00:05:00.00
- * 2	Clip2	01:00:10:00.00	01:00:15:00.00	00:00:05:00.00
+ * A stereo clip is listed once per channel, so only channel 1 is kept. Fade
+ * rows are counted, not indexed as clips. A clip group appears as "<track>.grp".
+ * Columns are located by their header, so an export without CHANNEL or STATE
+ * columns still parses.
  */
 function parseSessionExport(content: string): ParseResult {
-  const lines = content.split('\n');
   const tracks: TrackMap[] = [];
-
-  let state = ParserState.IDLE;
   let currentTrack: TrackMap | null = null;
+  let columns: Record<string, number> | null = null;
 
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    const trimmedLine = line.trim();
+  // Only the track listing: the markers listing that may follow has rows of its own.
+  const lines = content.split(/\r?\n/);
+  const listingStart = lines.findIndex((l) => l.startsWith('T R A C K  L I S T I N G'));
+  const body = listingStart >= 0 ? lines.slice(listingStart + 1) : lines;
 
-    if (state === ParserState.IDLE) {
-      // Look for "TRACK NAME:" line
-      const trackMatch = line.match(/^TRACK NAME:\s+(.+?)(?:\s+\((.+?)\))?$/);
-      if (trackMatch) {
-        const trackName = trackMatch[1].trim();
-        const trackType = trackMatch[2] || 'Audio Track';
-
-        currentTrack = {
-          name: trackName,
-          type: trackType,
-          clips: [],
-        };
-
-        state = ParserState.TRACK_FOUND;
-      }
-    } else if (state === ParserState.TRACK_FOUND) {
-      // Look for the EDL header line
-      if (trimmedLine.includes('EVENT') && trimmedLine.includes('CLIP NAME') &&
-          trimmedLine.includes('START TIME')) {
-        state = ParserState.PARSING_EDL;
-      }
-    } else if (state === ParserState.PARSING_EDL) {
-      // Check if we hit an empty line or a new track (end of EDL)
-      if (trimmedLine === '' || line.startsWith('TRACK NAME:')) {
-        // Save current track and reset
-        if (currentTrack) {
-          tracks.push(currentTrack);
-          currentTrack = null;
-        }
-        state = ParserState.IDLE;
-
-        // Re-process this line in case it's a new track
-        if (line.startsWith('TRACK NAME:')) {
-          i--;
-        }
-        continue;
-      }
-
-      // Parse clip line: starts with event number
-      // Format: "1\tClip Name\t01:00:00:00.00\t01:00:05:00.00\t00:00:05:00.00"
-      const clipMatch = line.match(/^(\d+)\s+(.+?)\s+([\d:\.]+)\s+([\d:\.]+)\s+([\d:\.]+)/);
-
-      if (clipMatch && currentTrack) {
-        const clipName = clipMatch[2].trim();
-        const startTime = clipMatch[3].trim();
-        const endTime = clipMatch[4].trim();
-        const duration = clipMatch[5].trim();
-
-        currentTrack.clips.push({
-          name: clipName,
-          startTime,
-          endTime,
-          duration,
-        });
-      }
+  for (const line of body) {
+    if (line.startsWith('M A R K E R S  L I S T I N G')) {
+      break;
     }
-  }
 
-  // Don't forget to add the last track if we were still parsing
-  if (currentTrack) {
-    tracks.push(currentTrack);
+    const trackMatch = line.match(/^TRACK NAME:\s*(.*)$/);
+    if (trackMatch) {
+      const rawName = trackMatch[1].trim();
+      const format = rawName.match(TRACK_FORMAT_SUFFIX)?.[1] ?? '';
+      currentTrack = { name: rawName.replace(TRACK_FORMAT_SUFFIX, ''), format, clips: [], fadeCount: 0 };
+      tracks.push(currentTrack);
+      columns = null;
+      continue;
+    }
+    if (!currentTrack) {
+      continue;
+    }
+
+    const cells = line.split('\t').map((c) => c.trim());
+    if (cells.includes('CLIP NAME') && cells.includes('START TIME')) {
+      columns = Object.fromEntries(cells.map((c, i) => [c.replace(/\s*#$/, ''), i]));
+      continue;
+    }
+    if (!columns || line.trim() === '') {
+      if (line.trim() === '') columns = null;
+      continue;
+    }
+
+    const cell = (name: string) => (columns![name] !== undefined ? cells[columns![name]] ?? '' : '');
+    if (columns.CHANNEL !== undefined && cell('CHANNEL') !== '1') {
+      continue;
+    }
+    const name = cell('CLIP NAME');
+    const startTime = cell('START TIME');
+    if (!name || !startTime) {
+      continue;
+    }
+    if (FADE_ROW_NAMES.has(name.toLowerCase())) {
+      currentTrack.fadeCount++;
+      continue;
+    }
+    currentTrack.clips.push({
+      name,
+      startTime,
+      endTime: cell('END TIME'),
+      duration: cell('DURATION'),
+      muted: cell('STATE').toLowerCase() === 'muted',
+      isGroup: /\.grp$/i.test(name),
+    });
   }
 
   return { tracks };
