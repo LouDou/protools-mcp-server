@@ -1,6 +1,6 @@
 # CR16 — Batch jobs: what they cost, and how they get stuck
 
-**Status:** Open.
+**Status:** Implemented in `2528589`.
 
 **Severity: medium.** Measured on Pro Tools 2026.4.
 

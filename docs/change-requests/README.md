@@ -1,8 +1,7 @@
 # Change requests
 
 Findings from building an external PTSL client that also apply to this
-server. One file per
-request.
+server. One file per request.
 
 Everything was tested live against **Pro Tools 2026.4.0** with the 2026.04 SDK
 proto. CR1–CR5 came first; CR6 onward came from the full conversion (comps on
@@ -25,5 +24,5 @@ playlists, fades, colours, markers, locks and long runs).
 | [CR13](cr13-clip-name-suffixes.md) | Clip names ending in a channel label are refused | Implemented in `5925c42` |
 | [CR14](cr14-markers.md) | Markers: what works, and two traps | Implemented in `b634491` |
 | [CR15](cr15-clip-locks.md) | Clip locks: set only when spotting, and an edit lock blocks fades silently | Implemented in `b634491` |
-| [CR16](cr16-batch-jobs.md) | Batch jobs: what they cost, and how they get stuck | Open |
-| [CR17](cr17-group-clips-media-info.md) | Two commands worth exposing | Open |
+| [CR16](cr16-batch-jobs.md) | Batch jobs: what they cost, and how they get stuck | Implemented in `2528589` |
+| [CR17](cr17-group-clips-media-info.md) | Two commands worth exposing | Implemented in `2528589` |

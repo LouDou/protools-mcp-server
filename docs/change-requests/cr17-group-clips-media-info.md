@@ -1,6 +1,6 @@
 # CR17 — Two commands worth exposing
 
-**Status:** Open.
+**Status:** Implemented in `2528589`.
 
 - **`GroupClips`** works on the current selection: select tracks, set a
   timeline selection, and the clips inside become a clip group, which
