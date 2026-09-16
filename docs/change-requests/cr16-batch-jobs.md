@@ -1,7 +1,6 @@
+# CR16 — Batch jobs: what they cost, and how they get stuck
 
----
-
-## CR16 — Batch jobs: what they cost, and how they get stuck
+**Status:** Open.
 
 **Severity: medium.** Measured on Pro Tools 2026.4.
 
@@ -22,12 +21,3 @@
 than relying on cancel, document that GUI input is blocked while one runs, and
 report the "another modal dialog open" refusal as "restart Pro Tools" rather
 than passing it through.
-
-## CR17 — Two commands worth exposing
-
-- **`GroupClips`** works on the current selection: select tracks, set a
-  timeline selection, and the clips inside become a clip group, which
-  `ExportSessionInfoAsText` shows as `<track>.grp` spanning the range.
-- **`GetMediaFileInfo`** takes a `file_id` and returns the file's sample rate,
-  timestamps and SMPTE uid -- useful for checking what was actually imported
-  rather than trusting the caller's idea of it.
