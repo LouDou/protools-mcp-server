@@ -105,6 +105,22 @@ export const editingTools = [
     },
   },
   {
+    name: 'group_clips',
+    description:
+      'Make the clips on specific tracks within a sample range into a clip group. ' +
+      'GroupClips acts on the EDIT selection, so, as for create_fade, this turns "Link Track and Edit Selection" on, selects exactly these tracks and the range, groups, and restores your link setting. ' +
+      'It confirms the group from the session text, where it appears as a "<track>.grp" row spanning the range, and reports an error if nothing changed.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        track_names: { type: 'array', items: { type: 'string' }, description: 'Tracks whose clips to group' },
+        start: { type: 'string', description: 'Range start, in samples' },
+        end: { type: 'string', description: 'Range end, in samples' },
+      },
+      required: ['track_names', 'start', 'end'],
+    },
+  },
+  {
     name: 'undo',
     description: 'Undo the last editing operation',
     inputSchema: {
@@ -142,6 +158,8 @@ export async function handleEditingTool(
       return await performEdit(client, CommandId.Clear, 'Clear');
     case 'create_fade':
       return await createFade(client, args);
+    case 'group_clips':
+      return await groupClips(client, args);
     case 'undo':
       return await performEdit(client, CommandId.Undo, 'Undo');
     case 'redo':
@@ -281,39 +299,51 @@ async function sendStep(client: PTSLClient, step: string, commandId: number, bod
   return response;
 }
 
-/**
- * Fade creation over PTSL, made reliable:
- * 1. Link track and edit selection (restored afterwards), because
- *    CreateFadesBasedOnPreset acts on the edit selection.
- * 2. Replace the track selection with exactly the requested tracks.
- * 3. Select the range (one sample inside a butted edit for a plain fade), then fade.
- */
-async function createFade(client: PTSLClient, args: any) {
-  const fail = (text: string) => ({ content: [{ type: 'text', text }], isError: true });
+type ToolResult = { content: { type: string; text: string }[]; isError?: boolean };
 
-  const trackNames: string[] = args.track_names || [];
-  if (trackNames.length === 0) {
-    return fail('Provide track_names.');
-  }
-  if (!['fade_in', 'fade_out', 'crossfade'].includes(args.kind)) {
-    return fail('kind must be fade_in, fade_out or crossfade.');
-  }
+const failure = (text: string): ToolResult => ({ content: [{ type: 'text', text }], isError: true });
+
+/** Parse whole-sample start/end arguments. */
+function sampleRange(args: any): { inTime: bigint; outTime: bigint } | string {
   const isSamples = (v: unknown) => /^\d+$/.test(String(v ?? '').trim());
   if (!isSamples(args.start) || !isSamples(args.end)) {
-    return fail('start and end must be whole sample positions (e.g. "48000").');
+    return 'start and end must be whole sample positions (e.g. "48000").';
   }
-  let inTime = BigInt(String(args.start).trim());
-  let outTime = BigInt(String(args.end).trim());
-  if (args.kind === 'fade_in') inTime += 1n;
-  if (args.kind === 'fade_out') outTime -= 1n;
+  return { inTime: BigInt(String(args.start).trim()), outTime: BigInt(String(args.end).trim()) };
+}
+
+/**
+ * Run an edit on exactly these tracks over a sample range.
+ *
+ * Commands such as CreateFadesBasedOnPreset and GroupClips act on the EDIT
+ * selection, which follows SelectTracksByName only while "Link Track and Edit
+ * Selection" is on; with it off they act wherever the edit selection last was
+ * and still report success. So:
+ * 1. Link track and edit selection (restored afterwards).
+ * 2. Replace the track selection with exactly the requested tracks.
+ * 3. Select the range, then run the edit.
+ *
+ * `edit` pushes its report onto `lines` and returns whether it succeeded.
+ */
+async function onEditSelection(
+  client: PTSLClient,
+  operation: string,
+  trackNames: string[],
+  inTime: bigint,
+  outTime: bigint,
+  edit: (lines: string[]) => Promise<boolean>
+): Promise<ToolResult> {
+  if (trackNames.length === 0) {
+    return failure('Provide track_names.');
+  }
   if (outTime <= inTime) {
-    return fail(`The range ${args.start}–${args.end} is too short for a ${args.kind}.`);
+    return failure(`The range ${inTime}–${outTime} is empty.`);
   }
 
-  // Fail before touching the user's selection or options if the fade itself would be refused.
+  // Fail before touching the user's selection or options if the edit itself would be refused.
   if (!client.isPermissionGroupAllowed(PermissionGroup.EDITING)) {
-    return fail(
-      "Permission denied: creating fades requires the 'editing' permission group. " +
+    return failure(
+      `Permission denied: ${operation} requires the 'editing' permission group. ` +
       'Set ALLOW_WRITES=editing (or add it to the existing list) to enable it.'
     );
   }
@@ -321,11 +351,12 @@ async function createFade(client: PTSLClient, args: any) {
   let originalOptions: any = null;
   let linkChanged = false;
   const lines: string[] = [];
+  let ok = false;
   try {
     const optionsResponse = await sendStep(client, 'GetEditModeOptions', CommandId.GetEditModeOptions);
     originalOptions = optionsResponse.response_body?.edit_mode_options;
     if (!originalOptions || typeof originalOptions !== 'object') {
-      return fail('Could not read the edit mode options, so the track/edit selection link cannot be set safely. No fade was created.');
+      return failure('Could not read the edit mode options, so the track/edit selection link cannot be set safely. Nothing was changed.');
     }
     if (!originalOptions.link_track_and_edit_selection) {
       // Send the full options object: omitted booleans would be reset to false.
@@ -345,6 +376,42 @@ async function createFade(client: PTSLClient, args: any) {
       location_type: 'TLType_Samples',
     });
 
+    ok = await edit(lines);
+  } catch (error) {
+    lines.push(`Error ${operation}: ${error}`);
+    ok = false;
+  }
+
+  if (linkChanged) {
+    try {
+      await sendStep(client, 'SetEditModeOptions', CommandId.SetEditModeOptions, { edit_mode_options: originalOptions });
+      lines.push('Restored "Link Track and Edit Selection" to off.');
+    } catch (error) {
+      lines.push(`Warning: could not restore "Link Track and Edit Selection" to off (${error}). It is still on.`);
+    }
+  }
+
+  return { content: [{ type: 'text', text: lines.join('\n') }], ...(ok ? {} : { isError: true }) };
+}
+
+async function createFade(client: PTSLClient, args: any): Promise<ToolResult> {
+  if (!['fade_in', 'fade_out', 'crossfade'].includes(args.kind)) {
+    return failure('kind must be fade_in, fade_out or crossfade.');
+  }
+  const range = sampleRange(args);
+  if (typeof range === 'string') {
+    return failure(range);
+  }
+  // On a butted edit, a selection exactly on the edit makes a crossfade; one sample inside gives a plain fade.
+  let { inTime, outTime } = range;
+  if (args.kind === 'fade_in') inTime += 1n;
+  if (args.kind === 'fade_out') outTime -= 1n;
+  if (outTime <= inTime) {
+    return failure(`The range ${args.start}–${args.end} is too short for a ${args.kind}.`);
+  }
+
+  const trackNames: string[] = args.track_names || [];
+  return onEditSelection(client, 'creating fades', trackNames, inTime, outTime, async (lines) => {
     const fadeBody: any = { auto_adjust_bounds: args.auto_adjust_bounds ?? true };
     if (args.fade_preset_name) {
       fadeBody.fade_preset_name = args.fade_preset_name;
@@ -363,7 +430,7 @@ async function createFade(client: PTSLClient, args: any) {
         'An edit-locked clip in the range does this silently (clip locks cannot be read over PTSL, and a lock can only be set when a clip is spotted). ' +
         'Also check that the range covers a clip edge.'
       );
-      return fail((await restoreLink(client, originalOptions, linkChanged, lines)).join('\n'));
+      return false;
     }
 
     lines.push(
@@ -378,12 +445,42 @@ async function createFade(client: PTSLClient, args: any) {
     } else {
       lines.push('Confirmed: the tracks\' clip listing changed. Check placement with get_session_info_text if it matters.');
     }
-  } catch (error) {
-    lines.push(`Error creating fade: ${error}`);
-    return fail((await restoreLink(client, originalOptions, linkChanged, lines)).join('\n'));
-  }
+    return true;
+  });
+}
 
-  return { content: [{ type: 'text', text: (await restoreLink(client, originalOptions, linkChanged, lines)).join('\n') }] };
+async function groupClips(client: PTSLClient, args: any): Promise<ToolResult> {
+  const range = sampleRange(args);
+  if (typeof range === 'string') {
+    return failure(range);
+  }
+  const trackNames: string[] = args.track_names || [];
+  return onEditSelection(client, 'grouping clips', trackNames, range.inTime, range.outTime, async (lines) => {
+    const before = await selectedTrackListing(client);
+    await sendStep(client, 'GroupClips', CommandId.GroupClips);
+    const after = await selectedTrackListing(client);
+
+    const what = `clips on ${trackNames.join(', ')} over samples ${range.inTime}–${range.outTime}`;
+    if (before !== null && after !== null && before === after) {
+      lines.push(`No clip group was made from the ${what}: Pro Tools reported success, but the tracks' clip listing is unchanged. Check that the range covers clips.`);
+      return false;
+    }
+
+    lines.push(`Grouped the ${what}.`);
+    if (before === null || after === null) {
+      lines.push('Could not read the session text to confirm the group; check with get_session_info_text.');
+    } else {
+      const groupRows = (text: string) => text.split(/\r?\n/).filter((l) => /\.grp\b/.test(l));
+      const existing = new Set(groupRows(before));
+      const added = groupRows(after).filter((row) => !existing.has(row));
+      lines.push(
+        added.length > 0
+          ? `Confirmed in the session text:\n${added.map((row) => `  ${row.trim().replace(/\s+/g, ' ')}`).join('\n')}`
+          : 'The clip listing changed, but no new ".grp" row appeared; check with get_session_info_text.'
+      );
+    }
+    return true;
+  });
 }
 
 /**
@@ -415,20 +512,6 @@ async function selectedTrackListing(client: PTSLClient): Promise<string | null> 
   } catch {
     return null;
   }
-}
-
-/** Put the user's "Link Track and Edit Selection" setting back if create_fade changed it. */
-async function restoreLink(client: PTSLClient, originalOptions: any, linkChanged: boolean, lines: string[]): Promise<string[]> {
-  if (!linkChanged) {
-    return lines;
-  }
-  try {
-    await sendStep(client, 'SetEditModeOptions', CommandId.SetEditModeOptions, { edit_mode_options: originalOptions });
-    lines.push('Restored "Link Track and Edit Selection" to off.');
-  } catch (error) {
-    lines.push(`Warning: could not restore "Link Track and Edit Selection" to off (${error}). It is still on.`);
-  }
-  return lines;
 }
 
 /**

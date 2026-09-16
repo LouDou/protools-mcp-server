@@ -102,6 +102,8 @@ export enum CommandId {
 
   // Clips
   GetClipList = 125,
+  GetMediaFileInfo = 126,
+  GroupClips = 111,
   GetTrackPlaylists = 154,
 
   // Export

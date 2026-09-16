@@ -12,7 +12,9 @@ export const rawTools = [
       'Every command in the loaded PTSL.proto is reachable, by its current name ("CId_GetTrackList"), its legacy alias, or its bare name ("GetTrackList"). ' +
       'Parameters are checked against the proto before sending: enum values from the wrong enum are rejected with the expected values listed, and common slips are corrected (reported in the response). ' +
       'IMPORTANT: Pro Tools silently ignores JSON fields it does not know and still returns "Completed", so a successful status is never evidence that an optional field was understood — verify by its effect (e.g. re-read with GetTrackList). ' +
-      'This tool warns about fields that are not in the proto. See the ptsl://reference resource for commands, parameters and pitfalls.',
+      'This tool warns about fields that are not in the proto. ' +
+      'Batch jobs: after CreateBatchJob, every command this server sends carries the job id automatically until the job is completed, cancelled or times out. ' +
+      'See the ptsl://reference resource for commands, parameters and pitfalls.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -23,6 +25,10 @@ export const rawTools = [
         params: {
           type: 'object',
           description: 'Command parameters as a JSON object. Structure depends on the command. Optional for commands that take no parameters.',
+        },
+        batch_job_progress: {
+          type: 'number',
+          description: 'While a batch job created through this server is running: the progress (0-100) to report with this and later requests.',
         },
       },
       required: ['command'],
@@ -37,6 +43,9 @@ export async function handleRawTool(
 ): Promise<any> {
   switch (toolName) {
     case 'ptsl_command':
+      if (typeof args.batch_job_progress === 'number') {
+        client.setBatchJobProgress(args.batch_job_progress);
+      }
       return await ptslCommand(client, args.command, args.params);
     default:
       throw new Error(`Unknown raw tool: ${toolName}`);
@@ -121,6 +130,15 @@ async function ptslCommand(client: PTSLClient, commandName: string, params?: any
     // Return the raw response as formatted JSON
     const responseBody = response.response_body || {};
     const formattedResponse = JSON.stringify(responseBody, null, 2);
+
+    if (canonicalName === 'CreateBatchJob' && client.getBatchJob()) {
+      notes.push(
+        `Batch job ${client.getBatchJob()!.id} is running. Every command this server sends now carries its id ` +
+        '(without it Pro Tools would postpone them until the job ends), until CompleteBatchJob or CancelBatchJob, ' +
+        'or until the job times out. While it runs, the Pro Tools progress modal blocks keyboard input to Pro Tools, so nothing ' +
+        'that works through the GUI can happen inside it. Prefer letting the timeout end a stuck job over CancelBatchJob.'
+      );
+    }
 
     return {
       content: [

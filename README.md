@@ -411,6 +411,7 @@ The MCP server provides 36 tools across multiple categories:
 - **get_timeline_clips** - Browse clips with pagination
 - **search_timeline** - Search for tracks/clips by name
 - **get_clip_list** - List clips in the clip bin
+- **get_media_file_info** - What Pro Tools knows about imported audio files (format, length, timestamps)
 - **select_clip_on_timeline** - Select a specific clip on the timeline
 - **get_timeline_selection** - Get current timeline selection range
 - **set_timeline_selection** - Set timeline selection to specific time range
@@ -428,6 +429,7 @@ The MCP server provides 36 tools across multiple categories:
 - **paste** - Paste from clipboard
 - **clear** - Clear/delete selected audio
 - **create_fade** - Fade in, fade out or crossfade on specific tracks (requires `editing`)
+- **group_clips** - Group the clips on specific tracks within a range (requires `editing`)
 - **undo** - Undo last operation
 - **redo** - Redo last undone operation
 

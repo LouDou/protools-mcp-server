@@ -163,7 +163,9 @@ What works and what does not (measured on Pro Tools 2026.4):
 \`\`\`
 
 ### Clips
-- **GetClipList**: Get all clips in the clip list (imported audio files)
+- **GetClipList**: Get all clips in the clip list (imported audio files), with their file ids
+- **GetMediaFileInfo**: \`{ "file_id": "..." }\` → the file's path, channel count and stem format, sample rate, bit depth, length, timestamps and SMPTE uid. Use it to check what was actually imported rather than trusting the caller's idea of it. File ids come from GetClipList and ImportAudioToClipList responses. Tool: \`get_media_file_info\`.
+- **GroupClips**: Groups the clips in the **edit** selection. Select the tracks and set a timeline selection first — with "Link Track and Edit Selection" on, as for fades — and the clips inside become a clip group, which ExportSessionInfoAsText shows as a \`<track>.grp\` row spanning the range. Tool: \`group_clips\`.
 - **GetTrackPlaylists**: Get playlists for a specific track
 - (**GetPlaylistElements** no longer exists as of Pro Tools 2026.4. To see clips on the timeline use the \`get_session_info_text\` tool.)
 
@@ -381,6 +383,16 @@ A wrong enum name fails with a bare "is invalid" that does not say which enum wa
 - **File existence is checked before file format.** \`Import\` of a path that does not exist fails with "The system cannot find the file specified" whatever the extension, so probing which formats are accepted needs real files.
 - **There is no MIDI import.** \`Import\` only has \`IType_Session\` and \`IType_Audio\`; feeding it a \`.mid\` file makes Pro Tools assert and open a modal dialog. \`ptsl_command\` refuses \`.mid\`/\`.midi\` paths.
 
+### Batch jobs
+CreateBatchJob puts Pro Tools behind a progress modal for a run of commands; GetBatchJobStatus, CompleteBatchJob and CancelBatchJob manage it (all take \`{ "id": "..." }\`).
+\`\`\`json
+{ "command": "CreateBatchJob", "params": { "job": { "name": "Building session", "timeout": 30000, "is_cancelable": true, "cancel_on_failure": false } } }
+\`\`\`
+- **Commands inside a job need the job's id** in the request header (\`versioned_request_header_json\`: \`{"batch_job_header": {"id": "...", "progress": N}}\`). Without it Pro Tools postpones them until the job ends, which looks exactly like a hang. This server attaches the header automatically to everything it sends after a CreateBatchJob it made, until CompleteBatchJob, CancelBatchJob or the timeout; pass \`batch_job_progress\` to \`ptsl_command\` to report progress.
+- **The job's modal blocks keyboard input to Pro Tools**, so anything done through the GUI — such as a key binding for something PTSL cannot do, like making a playlist — cannot happen inside a job.
+- **Set \`timeout\` rather than relying on CancelBatchJob.** It is an inactivity timeout in milliseconds: the job is cancelled after that long with no request carrying its id. \`ptsl_command\` sets 30000 if none is given.
+- ⚠️ **A job that cannot be cancelled wedges the feature.** After one CancelBatchJob failed, CreateBatchJob answered "Cannot create batch job while Pro Tools has another modal dialog open" indefinitely, with no dialog present. Only restarting Pro Tools clears it; nothing else is affected. This server reports that refusal as a restart instruction.
+
 ### Long, heavy runs degrade Pro Tools
 After several thousand PTSL calls, commands can start failing with messages containing \`access violation\` or \`Assertion in "...Cmn_Handle.h", line 98\`. These are not request errors: Pro Tools itself is in a bad state. The command may have partly or fully worked anyway (a DeleteTracks that reported the assertion had deleted every track), and everything after is unreliable. **Do not retry — restart Pro Tools**, then check the session state; a fresh Pro Tools runs the same work cleanly. This server reports these errors as a restart instruction.
 
@@ -514,6 +526,8 @@ PREFER these typed track tools over raw \`ptsl_command\` — their input schemas
 - \`get_session_info_text\` — the whole session as text, for verifying what is actually on the timeline.
 - \`rename_track\` — RenameTargetTrack, reporting the applied name and the renamed target playlist.
 - \`create_fade\` — fades on the right tracks regardless of the "Link Track and Edit Selection" setting.
+- \`group_clips\` — GroupClips on exactly these tracks and range, confirmed from the session text.
+- \`get_media_file_info\` — GetMediaFileInfo for one or more file ids.
 - \`delete_tracks\` — with \`keep_alternate_playlists\` to free names for reuse.
 - \`set_track_color\` — pass \`color_index\` (1-based, verbatim) OR \`color\` (curated name like "red"/"purple", or a hex). Named colors resolve to fixed, consistent palette indices.
 - \`get_color_palette\` — returns parsed entries with the ready-to-use \`color_index\`, RGB, and a hue label.

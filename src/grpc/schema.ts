@@ -66,6 +66,9 @@ const NON_CREATABLE_TRACK_TYPES = new Set(['TType_Tempo', 'TType_Meter', 'TType_
 
 const MIDI_FILE = /\.midi?$/i;
 
+/** Inactivity timeout given to a batch job created without one. */
+const DEFAULT_BATCH_JOB_TIMEOUT_MS = 30000;
+
 /**
  * Clip names CreateAudioClips refuses ("Invalid clip name 'Piano Front R',
  * consider using 'Piano Front'"): a space, `.` or `-` followed by a speaker
@@ -280,6 +283,18 @@ export class ProtoSchema {
         );
         return { ...entry, name: renamed };
       });
+    }
+
+    if (commandName === 'CreateBatchJob' && body.job && typeof body.job === 'object') {
+      const timeout = Number(body.job.timeout);
+      if (!Number.isFinite(timeout) || timeout <= 0) {
+        body.job = { ...body.job, timeout: DEFAULT_BATCH_JOB_TIMEOUT_MS };
+        result.notes.push(
+          `\`job.timeout\`: set to ${DEFAULT_BATCH_JOB_TIMEOUT_MS} ms. A job that cannot be cancelled wedges batch jobs until ` +
+          'Pro Tools is restarted, so a timeout is the safe way out. It is an inactivity timeout: the job only ends ' +
+          'after that long with no request carrying its id.'
+        );
+      }
     }
 
     if (commandName === 'SpotClipsByID' && body.clip_instance_attributes?.color_index !== undefined) {

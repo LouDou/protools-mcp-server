@@ -17,16 +17,31 @@ export const clipTools = [
       properties: {},
     },
   },
+  {
+    name: 'get_media_file_info',
+    description:
+      'Get what Pro Tools knows about audio files in the session: path, channel count and stem format, sample rate, bit depth, file type, length, timestamps and SMPTE uid. ' +
+      'Use it to check what was actually imported rather than assuming. File ids come from get_clip_list ("File ID") or from ImportAudioToClipList responses.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        file_ids: { type: 'array', items: { type: 'string' }, description: 'File ids to describe' },
+      },
+      required: ['file_ids'],
+    },
+  },
 ];
 
 export async function handleClipTool(
   toolName: string,
-  _args: any,
+  args: any,
   client: PTSLClient
 ): Promise<any> {
   switch (toolName) {
     case 'get_clip_list':
       return await getClipList(client);
+    case 'get_media_file_info':
+      return await getMediaFileInfo(client, args.file_ids);
     default:
       throw new Error(`Unknown clip tool: ${toolName}`);
   }
@@ -181,3 +196,78 @@ async function getClipList(client: PTSLClient) {
   }
 }
 
+/** A TimelineLocation / TimeLength as "value unit". */
+function formatTime(value: any, field: 'location' | 'length'): string | undefined {
+  if (!value || value[field] === undefined) return undefined;
+  const unit = String(value.time_type ?? '').replace(/^(TLType|BTType)_/, '').toLowerCase();
+  return `${value[field]}${unit ? ` ${unit}` : ''}`;
+}
+
+/**
+ * Sample PTSL response:
+ * {
+ *   "response_body": {
+ *     "audio_file_info": {
+ *       "file_id": "d2169a6d-f489-4ae1-b788-17e172040f11",
+ *       "file_path": "/path/to/audio_file.wav",
+ *       "num_channels": 6,
+ *       "stem_format": "SFormat_5_1",
+ *       "sample_rate": "SRate_44100",
+ *       "encoding": "BDepth_16",
+ *       "file_type": "FType_WAVE",
+ *       "smpte_uid": "060a2b340101010501010f1013-000000-b6e836ab12ed0080-40233c039e74-d0bc",
+ *       "protools_umid": "aaOeTBl62SQk",
+ *       "length": { "length": 1024, "time_type": "BTType_Samples" },
+ *       "original_timestamp": { "location": "0", "time_type": "TLType_Samples" },
+ *       "user_timestamp": { "location": "0", "time_type": "TLType_Samples" }
+ *     }
+ *   }
+ * }
+ */
+async function getMediaFileInfo(client: PTSLClient, fileIds: string[]) {
+  if (!Array.isArray(fileIds) || fileIds.length === 0) {
+    return { content: [{ type: 'text', text: 'Provide file_ids.' }], isError: true };
+  }
+
+  const sections: string[] = [];
+  let failures = 0;
+  for (const fileId of fileIds) {
+    try {
+      const response = await client.sendRequest(CommandId.GetMediaFileInfo, { file_id: fileId });
+      if (response.header?.status === 'Failed') {
+        const errorData = JSON.parse(response.response_error_json || '{}');
+        const messages = errorData.errors?.map((e: any) => e.command_error_message).join(', ') || 'Unknown error';
+        sections.push(`**${fileId}**\n   Failed: ${messages}`);
+        failures++;
+        continue;
+      }
+
+      const info = response.response_body?.audio_file_info || {};
+      const rows: [string, string | undefined][] = [
+        ['Path', info.file_path],
+        ['Channels', info.num_channels !== undefined ? `${info.num_channels}${info.stem_format ? ` (${info.stem_format})` : ''}` : undefined],
+        ['Sample rate', info.sample_rate],
+        ['Bit depth', info.encoding],
+        ['File type', info.file_type],
+        ['Length', formatTime(info.length, 'length')],
+        ['Original timestamp', formatTime(info.original_timestamp, 'location')],
+        ['User timestamp', formatTime(info.user_timestamp, 'location')],
+        ['SMPTE uid', info.smpte_uid],
+        ['Pro Tools UMID', info.protools_umid],
+      ];
+      sections.push(
+        `**${info.file_path ? info.file_path.split(/[\\/]/).pop() : fileId}**\n` +
+        `   File ID: ${fileId}\n` +
+        rows.filter(([, v]) => v !== undefined && v !== '').map(([k, v]) => `   ${k}: ${v}`).join('\n')
+      );
+    } catch (error) {
+      sections.push(`**${fileId}**\n   Error: ${error}`);
+      failures++;
+    }
+  }
+
+  return {
+    content: [{ type: 'text', text: `**Media File Info** (${fileIds.length} file${fileIds.length === 1 ? '' : 's'})\n\n${sections.join('\n\n')}` }],
+    ...(failures === fileIds.length ? { isError: true } : {}),
+  };
+}

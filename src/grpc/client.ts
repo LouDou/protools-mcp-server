@@ -63,6 +63,36 @@ export function degradedProToolsError(errorText: unknown): Error | null {
 }
 
 /**
+ * Once a batch job could not be cancelled, CreateBatchJob refuses every new job
+ * with this message although no dialog is open, until Pro Tools is restarted.
+ */
+const WEDGED_BATCH_JOB_PATTERN = /another modal dialog open/i;
+
+export function wedgedBatchJobError(commandName: string, errorText: unknown): Error | null {
+  const text = typeof errorText === 'string' ? errorText : '';
+  if (commandName !== 'CreateBatchJob' || !WEDGED_BATCH_JOB_PATTERN.test(text)) {
+    return null;
+  }
+  return new Error(
+    'Pro Tools refused to start a batch job because "another modal dialog" is open. If no dialog is actually open '
+    + 'in Pro Tools, batch jobs are wedged — this happens after a batch job fails to cancel — and only restarting '
+    + 'Pro Tools clears it. Nothing else is affected, so other commands can still be sent without a batch job. '
+    + `Pro Tools said: ${text}`
+  );
+}
+
+/** Batch-job control commands, which are sent without the job header. */
+const BATCH_CONTROL_COMMANDS = new Set(['CreateBatchJob', 'GetBatchJobStatus', 'CompleteBatchJob', 'CancelBatchJob']);
+
+export interface BatchJobState {
+  id: string;
+  progress: number;
+  /** Inactivity timeout in ms (0 = none): Pro Tools cancels the job after this long without a request carrying its id. */
+  timeoutMs: number;
+  lastUsed: number;
+}
+
+/**
  * PTSL gRPC client wrapper
  *
  * Handles connection to Pro Tools PTSL server and manages request/response communication.
@@ -80,6 +110,9 @@ export class PTSLClient {
   // blocked until the caller re-verifies the session identity (see sendRequest).
   private sessionUnverified: boolean = false;
   private lastKnownSessionName: string = '';
+  // A batch job created through this client. While it runs, Pro Tools postpones
+  // every command that does not carry its id, which looks exactly like a hang.
+  private batchJob: BatchJobState | null = null;
   private packageDefinition: protoLoader.PackageDefinition | null = null;
   private registry: CommandRegistry | null = null;
   private schema: ProtoSchema | null = null;
@@ -254,6 +287,7 @@ export class PTSLClient {
         console.error('⚠️  Connection to Pro Tools dropped — session cleared; writes require re-verification.');
         this.sessionId = '';
         this.sessionUnverified = true;
+        this.batchJob = null;
       }
       this.lastConnectivityState = state;
 
@@ -355,6 +389,7 @@ export class PTSLClient {
         // before writes once it comes back.
         this.sessionId = '';
         this.sessionUnverified = true;
+        this.batchJob = null;
         throw error;
       }
 
@@ -363,6 +398,7 @@ export class PTSLClient {
         // it was restarted and our id belongs to the previous instance.
         this.sessionId = '';
         this.sessionUnverified = true;
+        this.batchJob = null;
         if (isReadOnlyCommand(this.commandName(commandId))) {
           await this.ensureReady();
           const response = await this.rawSend(commandId, requestBody, skipSessionId);
@@ -405,6 +441,50 @@ export class PTSLClient {
   }
 
   /**
+   * Follow the batch job lifecycle so later requests carry the job header.
+   */
+  private trackBatchJob(commandName: string, requestBody: any, response: any): void {
+    if (commandName === 'CreateBatchJob') {
+      const id = response?.response_body?.id;
+      if (typeof id === 'string' && id) {
+        this.batchJob = {
+          id,
+          progress: 0,
+          timeoutMs: Number(requestBody?.job?.timeout) || 0,
+          lastUsed: Date.now(),
+        };
+      }
+    } else if (
+      (commandName === 'CompleteBatchJob' || commandName === 'CancelBatchJob')
+      && this.batchJob && requestBody?.id === this.batchJob.id
+    ) {
+      this.batchJob = null;
+    }
+  }
+
+  /** The active batch job, forgetting it once Pro Tools will have timed it out. */
+  private currentBatchJob(): BatchJobState | null {
+    const job = this.batchJob;
+    if (job && job.timeoutMs > 0 && Date.now() - job.lastUsed > job.timeoutMs) {
+      this.batchJob = null;
+    }
+    return this.batchJob;
+  }
+
+  /** The batch job whose id is being attached to requests, if any. */
+  getBatchJob(): Readonly<BatchJobState> | null {
+    return this.currentBatchJob();
+  }
+
+  /** Update the progress (0-100) reported to Pro Tools with the active batch job's requests. */
+  setBatchJobProgress(progress: number): void {
+    const job = this.currentBatchJob();
+    if (job) {
+      job.progress = Math.max(0, Math.min(100, Math.round(progress)));
+    }
+  }
+
+  /**
    * Perform a single gRPC request without any connect/permission/recovery logic.
    * Callers are expected to have already ensured readiness and checked permissions.
    */
@@ -422,6 +502,15 @@ export class PTSLClient {
         header.session_id = this.sessionId;
       }
 
+      const commandName = this.commandName(commandId);
+      const batchJob = this.currentBatchJob();
+      if (batchJob && !skipSessionId && !BATCH_CONTROL_COMMANDS.has(commandName)) {
+        header.versioned_request_header_json = JSON.stringify({
+          batch_job_header: { id: batchJob.id, progress: batchJob.progress },
+        });
+        batchJob.lastUsed = Date.now();
+      }
+
       const request = {
         header,
         request_body_json: JSON.stringify(requestBody),
@@ -429,12 +518,15 @@ export class PTSLClient {
 
       this.client.SendGrpcRequest(request, (error: any, response: any) => {
         if (error) {
-          reject(degradedProToolsError(error.message) ?? new Error(`gRPC error: ${error.message}`));
+          reject(degradedProToolsError(error.message)
+            ?? wedgedBatchJobError(commandName, error.message)
+            ?? new Error(`gRPC error: ${error.message}`));
           return;
         }
 
         // Pro Tools itself has faulted: not an ordinary request error, whatever the status says
-        const degraded = degradedProToolsError(response.response_error_json);
+        const degraded = degradedProToolsError(response.response_error_json)
+          ?? wedgedBatchJobError(commandName, response.response_error_json);
         if (degraded) {
           reject(degraded);
           return;
@@ -459,6 +551,9 @@ export class PTSLClient {
           }
         }
 
+        if (parsedResponse.header?.status !== 'Failed') {
+          this.trackBatchJob(commandName, requestBody, parsedResponse);
+        }
         resolve(parsedResponse);
       });
     });
