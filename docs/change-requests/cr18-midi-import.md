@@ -1,6 +1,6 @@
 # CR18 — MIDI import works, behind a dialog
 
-**Status:** Implemented (uncommitted).
+**Status:** Implemented in `bc95bb8`.
 
 **Severity: medium.** Measured live on Pro Tools 2026.4.
 

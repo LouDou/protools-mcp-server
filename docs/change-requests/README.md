@@ -26,4 +26,4 @@ playlists, fades, colours, markers, locks and long runs).
 | [CR15](cr15-clip-locks.md) | Clip locks: set only when spotting, and an edit lock blocks fades silently | Implemented in `b634491` |
 | [CR16](cr16-batch-jobs.md) | Batch jobs: what they cost, and how they get stuck | Implemented in `2528589` |
 | [CR17](cr17-group-clips-media-info.md) | Two commands worth exposing | Implemented in `2528589` |
-| [CR18](cr18-midi-import.md) | MIDI import works, behind a dialog | Implemented (uncommitted) |
+| [CR18](cr18-midi-import.md) | MIDI import works, behind a dialog | Implemented in `bc95bb8` |
