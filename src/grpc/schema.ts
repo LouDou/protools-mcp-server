@@ -317,8 +317,8 @@ export class ProtoSchema {
       const midi = paths.filter((p) => MIDI_FILE.test(p));
       if (midi.length > 0) {
         result.errors.push(
-          `PTSL has no MIDI import type (only IType_Session and IType_Audio), and importing a MIDI file makes ` +
-          `Pro Tools assert and open a modal dialog. Refusing to send: ${midi.join(', ')}.`
+          `A MIDI file as IType_Session makes Pro Tools assert; as IType_Audio it opens "MIDI Import Options" and the ` +
+          `call blocks until the dialog is answered. Use the import_midi tool, which answers it. Refusing to send: ${midi.join(', ')}.`
         );
       }
     }

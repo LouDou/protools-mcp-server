@@ -3,6 +3,7 @@ import { sessionTools, handleSessionTool } from './session.js';
 import { trackTools, handleTrackTool } from './tracks.js';
 import { transportTools, handleTransportTool } from './transport.js';
 import { clipTools, handleClipTool } from './clips.js';
+import { midiTools, handleMidiTool } from './midi.js';
 import { editingTools, handleEditingTool } from './editing.js';
 import { markerTools, handleMarkerTool } from './markers.js';
 import { timelineTools, handleTimelineTool } from './timeline.js';
@@ -18,6 +19,7 @@ export const allTools = [
   ...trackTools,
   ...transportTools,
   ...clipTools,
+  ...midiTools,
   ...editingTools,
   ...markerTools,
   ...timelineTools,
@@ -52,6 +54,11 @@ export async function handleToolCall(
   // Check clip tools
   if (clipTools.find((t) => t.name === toolName)) {
     return await handleClipTool(toolName, args, client);
+  }
+
+  // Check MIDI tools
+  if (midiTools.find((t) => t.name === toolName)) {
+    return await handleMidiTool(toolName, args, client);
   }
 
   // Check editing tools

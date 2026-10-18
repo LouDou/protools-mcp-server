@@ -106,6 +106,10 @@ export enum CommandId {
   GroupClips = 111,
   GetTrackPlaylists = 154,
 
+  // Import
+  Import = 2,
+  GetTimeAsType = 118,
+
   // Export
   ExportClipsAsFiles = 10,
   ExportMix = 28,

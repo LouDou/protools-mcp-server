@@ -385,7 +385,7 @@ A wrong enum name fails with a bare "is invalid" that does not say which enum wa
 ### Probing pitfalls
 - **Unknown JSON fields are silently ignored.** A command given a field that does not exist still returns \`Completed\`, so success is never evidence that a field was understood. Verify optional fields by their effect. \`ptsl_command\` warns about fields that are not in the proto.
 - **File existence is checked before file format.** \`Import\` of a path that does not exist fails with "The system cannot find the file specified" whatever the extension, so probing which formats are accepted needs real files.
-- **There is no MIDI import.** \`Import\` only has \`IType_Session\` and \`IType_Audio\`; feeding it a \`.mid\` file makes Pro Tools assert and open a modal dialog. \`ptsl_command\` refuses \`.mid\`/\`.midi\` paths.
+- **MIDI import goes in as audio, and opens a dialog.** \`Import\` has no MIDI type. A \`.mid\` as \`IType_Session\` makes Pro Tools assert (\`PtSess_XChg.cpp\`). As \`IType_Audio\` (\`MDestination_NewTrack\`, \`MLocation_Spot\`) Pro Tools recognises the file and opens **MIDI Import Options**, and the call blocks until the dialog is answered. \`ptsl_command\` refuses \`.mid\`/\`.midi\` paths; the \`import_midi\` tool sends the import and answers the dialog with a posted Return (Windows). Return accepts the options as last set, so check what arrived: on 2026.4 a format 1 file came in as one stereo instrument track per MIDI track, named from its track names, timing kept.
 
 ### Batch jobs
 CreateBatchJob puts Pro Tools behind a progress modal for a run of commands; GetBatchJobStatus, CompleteBatchJob and CancelBatchJob manage it (all take \`{ "id": "..." }\`).
@@ -532,6 +532,7 @@ PREFER these typed track tools over raw \`ptsl_command\` — their input schemas
 - \`create_fade\` — fades on the right tracks regardless of the "Link Track and Edit Selection" setting.
 - \`group_clips\` — GroupClips on exactly these tracks and range, confirmed from the session text.
 - \`get_media_file_info\` — GetMediaFileInfo for one or more file ids.
+- \`import_midi\` — Import a .mid onto new tracks, answering the MIDI Import Options dialog (Windows), and report the tracks, markers and tempo that arrived.
 - \`delete_tracks\` — with \`keep_alternate_playlists\` to free names for reuse.
 - \`set_track_color\` — pass \`color_index\` (1-based, verbatim) OR \`color\` (curated name like "red"/"purple", or a hex). Named colors resolve to fixed, consistent palette indices.
 - \`get_color_palette\` — returns parsed entries with the ready-to-use \`color_index\`, RGB, and a hue label.

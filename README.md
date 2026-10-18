@@ -412,6 +412,7 @@ The MCP server provides 36 tools across multiple categories:
 - **search_timeline** - Search for tracks/clips by name
 - **get_clip_list** - List clips in the clip bin
 - **get_media_file_info** - What Pro Tools knows about imported audio files (format, length, timestamps)
+- **import_midi** - Import a MIDI file onto new tracks, answering Pro Tools' MIDI Import Options dialog (Windows; requires `session`)
 - **select_clip_on_timeline** - Select a specific clip on the timeline
 - **get_timeline_selection** - Get current timeline selection range
 - **set_timeline_selection** - Set timeline selection to specific time range
