@@ -10,8 +10,8 @@ import { InstrumentRule, loadRules, matchRule } from '../rules.js';
 import { TRACK_SETTINGS_SCHEMA, TrackSettings, applySettings, checkSettings, describeSettings } from '../trackSettings.js';
 import { AUDIO_FILE, expandAudioPaths } from './audiofiles.js';
 import {
-  ToolResult, closeWithoutSaving, errorText, failure, isFolderTrack, isInside, listTracks, openSession, openSessionAt, requirePermissions, requireSession, samePath,
-  sendStep, sessionSampleRate, success, toSamples,
+  ToolResult, closeWithoutSaving, errorText, failure, isFolderTrack, isInside, listTracks, openSession, openSessionAt, realPath, requirePermissions, requireSession, samePath,
+  sendStep, sessionSampleRate, success, toSamples, waitForSession,
 } from './support.js';
 import { readTimeline } from './timeline.js';
 
@@ -136,7 +136,13 @@ async function createSession(client: PTSLClient, args: any): Promise<ToolResult>
     await openSessionAt(client, open.path);
     throw new Error(`${errorText(error)}. "${open.name}" was saved and closed for this, and is open again.`);
   }
-  const session = await requireSession(client);
+  const session = await waitForSession(client, (s) => s.name.toLowerCase() === args.name.toLowerCase());
+  if (!session) {
+    return failure(
+      `Pro Tools reported success, but "${args.name}" is not the open session.` +
+      `${open ? ` "${open.name}" was saved and closed for this: ${open.path}` : ''}`
+    );
+  }
   return success(
     `Created and opened "${session.name}" at ${session.path}.${open ? ` "${open.name}" was saved and closed.` : ''}\n` +
     `It has ${(await listTracks(client)).length} tracks.`
@@ -264,8 +270,10 @@ async function planImport(client: PTSLClient, args: any): Promise<ImportPlan> {
   return { stems, newFolders, newBuses, sampleRate, position: args.position ? await toSamples(client, args.position) : 0 };
 }
 
-/** Create one track, inside a folder if given, and confirm where it landed. */
-async function createTrackIn(client: PTSLClient, name: string, type: string, format: string, folder: string): Promise<{ id: string; name: string; parent: string }> {
+/** Create one track, inside a folder if given, and confirm where it landed. Its id goes into createdIds even if that fails. */
+async function createTrackIn(
+  client: PTSLClient, createdIds: string[], name: string, type: string, format: string, folder: string
+): Promise<{ id: string; name: string; parent: string }> {
   const response = await sendStep(client, `Creating track "${name}"`, CommandId.CreateNewTracks, {
     number_of_tracks: 1, track_name: name, track_type: type, track_format: format, track_timebase: 'TTimebase_Samples',
     ...(folder ? { insertion_point_position: 'TIPoint_Last', insertion_point_track_name: folder } : {}),
@@ -273,6 +281,7 @@ async function createTrackIn(client: PTSLClient, name: string, type: string, for
   const id: string = response.response_body?.created_track_ids?.[0];
   const created = (await listTracks(client)).find((t) => (id ? t.id === id : t.name === (response.response_body?.created_track_names?.[0] ?? name)));
   if (!created) throw new Error(`track "${name}" is not in the session after creating it`);
+  createdIds.push(created.id);
   if (folder && created.parent_folder_name !== folder) throw new Error(`track "${created.name}" was created, but not inside "${folder}"`);
   return { id: created.id, name: created.name, parent: created.parent_folder_name || '' };
 }
@@ -300,7 +309,7 @@ async function importStems(client: PTSLClient, args: any): Promise<ToolResult> {
   const problems: string[] = [];
   const made: { stem: Stem; id: string; name: string }[] = [];
   const createdIds: string[] = [];
-  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'ptmcp-import-'));
+  const scratch = realPath(fs.mkdtempSync(path.join(os.tmpdir(), 'ptmcp-import-')));
   let keepScratch = false;
   let leftover = '';
   try {
@@ -315,10 +324,9 @@ async function importStems(client: PTSLClient, args: any): Promise<ToolResult> {
     }
     for (const folder of plan.newFolders) {
       const track = await createTrackIn(
-        client, folder, folderKind === 'routing' ? 'TType_RoutingFolder' : 'TType_BasicFolder',
+        client, createdIds, folder, folderKind === 'routing' ? 'TType_RoutingFolder' : 'TType_BasicFolder',
         folderKind === 'routing' ? 'TFormat_Stereo' : 'TFormat_None', ''
       );
-      createdIds.push(track.id);
       if (track.name !== folder) throw new Error(`the folder "${folder}" was named "${track.name}", because the name is held elsewhere`);
     }
 
@@ -339,20 +347,21 @@ async function importStems(client: PTSLClient, args: any): Promise<ToolResult> {
         }
         sources.set(source, stem);
       }
+      const hadScratch: boolean = keepScratch;
+      // Kept unless the response shows that the session does not use it.
+      keepScratch = keepScratch || group.some((s) => s.toMono);
       const response = await sendStep(client, 'ImportAudioToClipList', CommandId.ImportAudioToClipList, {
         file_list: [...sources.keys()],
         audio_operations: convert ? 'AOperations_ConvertAudio' : 'AOperations_CopyAudio',
       });
       const entries: any[] = response.response_body?.file_list ?? [];
+      const linked = entries.flatMap((e) => e.destination_file_list ?? []).some((f: any) => f.file_path && isInside(f.file_path, scratch));
+      keepScratch = hadScratch || linked;
       const failures: any[] = response.response_body?.failure_list ?? [];
       for (const [source, stem] of sources) {
         const entry = entries.find((e) => samePath(e.original_input_path ?? '', source));
         // A multichannel file has a clip per channel, all of which make up the one stereo clip.
         const ids = (entry?.destination_file_list ?? []).flatMap((f: any) => f.clip_id_list ?? []);
-        if ((entry?.destination_file_list ?? []).some((f: any) => f.file_path && isInside(f.file_path, scratch))) {
-          keepScratch = true;
-          problems.push(`Pro Tools did not copy the mono version of ${path.basename(stem.file)} into the session, and refers to it in ${scratch}. That folder has been kept: consolidate or copy the file before removing it.`);
-        }
         if (ids.length) clipIds.set(stem, ids);
         else {
           const reason = failures.find((f) => samePath(f.file_path ?? '', source))?.failure_message;
@@ -365,8 +374,7 @@ async function importStems(client: PTSLClient, args: any): Promise<ToolResult> {
       const ids = clipIds.get(stem);
       if (!ids) continue;
       try {
-        const track = await createTrackIn(client, stem.name, 'TType_Audio', stem.trackFormat, stem.folder);
-        createdIds.push(track.id);
+        const track = await createTrackIn(client, createdIds, stem.name, 'TType_Audio', stem.trackFormat, stem.folder);
         if (track.name !== stem.name) problems.push(`"${stem.name}" was named "${track.name}", because the name is held elsewhere.`);
         await sendStep(client, `Placing ${path.basename(stem.file)}`, CommandId.SpotClipsByID, {
           src_clips: ids,
@@ -400,6 +408,9 @@ async function importStems(client: PTSLClient, args: any): Promise<ToolResult> {
   } catch (error) {
     problems.push(`Stopped: ${errorText(error)}`);
   } finally {
+    if (keepScratch) {
+      problems.push(`The session may use mono copies in ${scratch}, which has been kept: consolidate or copy those files into the session before removing it.`);
+    }
     try {
       if (!keepScratch) fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     } catch {

@@ -22,6 +22,8 @@ export interface TrackState {
   color: string;
   /** Main output signal path ids; absent when Pro Tools would not give them. */
   output?: string[];
+  /** Why the output of a track that has one could not be read. */
+  output_error?: string;
 }
 
 export interface Snapshot {
@@ -71,8 +73,9 @@ export async function takeSnapshot(client: PTSLClient, label: string, withOutput
     if (withOutputs && state.id) {
       try {
         state.output = await trackOutput(client, state.id);
-      } catch {
-        // Track types without a main output (MIDI, VCA, video) are refused.
+      } catch (error) {
+        // Other track types (MIDI, VCA, video) have no main output, and are refused.
+        if (/_(Audio|Aux|Instrument|Master|RoutingFolder)$/.test(String(track.type))) state.output_error = errorText(error);
       }
     }
     tracks.push(state);
@@ -109,9 +112,18 @@ export function listSnapshots(): Snapshot[] {
     .sort((a, b) => b.created.localeCompare(a.created));
 }
 
-/** A label for a snapshot a tool takes itself, before it changes anything. */
+let lastLabelTime = 0;
+
+/** A label for a snapshot a tool takes itself, before it changes anything. Never the same twice. */
 export function automaticLabel(operation: string): string {
-  return `before-${operation}-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}`;
+  lastLabelTime = Math.max(Date.now(), lastLabelTime + 1);
+  return `before-${operation}-${new Date(lastLabelTime).toISOString().slice(0, 23).replace(/[:T.]/g, '-')}`;
+}
+
+/** What to tell the user about outputs a snapshot does not hold. */
+export function missingOutputs(snapshot: Snapshot): string[] {
+  return snapshot.tracks.filter((t) => t.output_error)
+    .map((t) => `The output of "${t.name}" could not be read, so restore_tracks cannot put it back (${t.output_error}).`);
 }
 
 const STATE_COMMANDS = {
@@ -208,6 +220,7 @@ export async function restoreSnapshot(
         await sendStep(client, 'SetTrackColor', CommandId.SetTrackColor, { track_names: [now.name], color_index: index });
       });
     }
+    if (fields.includes('output') && saved.output_error) problems.push(`${now.name}: its output is not in the snapshot (${saved.output_error})`);
     if (fields.includes('output') && saved.output && now.id) {
       let output: string[] | null = null;
       try {
@@ -276,10 +289,22 @@ export async function renameTracks(client: PTSLClient, renames: { from: string; 
     }
   };
 
+  /** Whether a track waits, through others, for its own present name. */
+  const inRing = (start: (typeof pending)[number]) => {
+    let at: (typeof pending)[number] | undefined = start;
+    for (let i = 0; i < pending.length; i++) {
+      at = pending.find((r) => r.from === at!.to);
+      if (!at) return false;
+      if (at === start) return true;
+    }
+    return false;
+  };
+
   while (pending.length) {
     const next = pending.find((r) => !held.has(r.to));
     if (!next) {
-      const blocked = pending.find((r) => pending.some((o) => o !== r && o.from === r.to));
+      // Only a ring gains from a temporary name; a chain that ends at a name held elsewhere never moves.
+      const blocked = pending.find(inRing);
       if (!blocked) {
         problems.push(...pending.map((r) => `"${r.original.from}" was not renamed: "${r.to}" is taken.`));
         for (const r of pending) await undoTemporary(r);

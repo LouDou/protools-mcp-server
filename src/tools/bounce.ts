@@ -379,6 +379,7 @@ async function inspectBounce(plan: Plan, bounce: Bounce): Promise<{ text: string
       const expected = (plan.end - plan.start) / plan.sampleRate;
       const problems: string[] = [];
       if (levels.silent) problems.push('SILENT');
+      else if (levels.peak < 10 ** (-90 / 20)) problems.push('nothing above -90 dB, so it may hold only dither or noise');
       if (levels.peak >= 1) problems.push('reaches full scale, so it may be clipped');
       if (Math.abs(length - expected) > 0.05) {
         ok = false;

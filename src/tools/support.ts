@@ -1,3 +1,4 @@
+import * as fs from 'fs';
 import * as path from 'path';
 import { PTSLClient } from '../grpc/client.js';
 import { CommandId, PermissionGroup } from '../grpc/commands.js';
@@ -86,21 +87,38 @@ export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve
 export async function openSessionAt(client: PTSLClient, sessionPath: string): Promise<void> {
   // An empty behavior_options suppresses the dialogs that would block an unattended run.
   await sendStep(client, 'OpenSession', CommandId.OpenSession, { session_path: sessionPath, behavior_options: {} });
-  for (let attempt = 0; attempt < 60; attempt++) {
-    const session = await openSession(client);
-    if (session && samePath(session.path, sessionPath)) return;
+  if (!(await waitForSession(client, (s) => samePath(s.path, sessionPath)))) throw new Error(`${sessionPath} did not open`);
+}
+
+/** Wait up to half a minute for the open session to be the one wanted; null if it never is. */
+export async function waitForSession(
+  client: PTSLClient, wanted: (session: OpenSession) => boolean, attempts = 60
+): Promise<OpenSession | null> {
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    // Queries can fail while a session is loading.
+    const session = await openSession(client).catch(() => null);
+    if (session && wanted(session)) return session;
     await sleep(500);
   }
-  throw new Error(`${sessionPath} did not open`);
+  return null;
 }
 
 export async function closeWithoutSaving(client: PTSLClient): Promise<void> {
   await sendStep(client, 'CloseSession', CommandId.CloseSession, { save_on_close: false });
 }
 
+/** The path with links and Windows short names resolved, where it exists. */
+export function realPath(file: string): string {
+  try {
+    return fs.realpathSync.native(file);
+  } catch {
+    return file;
+  }
+}
+
 /** Whether a path is a folder or something inside it. */
 export function isInside(child: string, parent: string): boolean {
-  const relative = path.relative(parent, child);
+  const relative = path.relative(realPath(parent), realPath(child));
   return !relative.startsWith('..') && !path.isAbsolute(relative);
 }
 

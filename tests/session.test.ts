@@ -5,6 +5,7 @@ import * as path from 'path';
 import { test } from 'node:test';
 import { loadRules, matchRule } from '../src/rules.js';
 import { cleanName, planCleanNames } from '../src/tools/organize.js';
+import { handleToolCall } from '../src/tools/index.js';
 import { FakeProTools, RATE, writeWav } from './fake.js';
 
 const tone = (t: number) => 0.3 * Math.sin(2 * Math.PI * 440 * t);
@@ -191,7 +192,7 @@ test('strip_silence sends no undo for a clear that did nothing', async () => {
   pt.undoStack = ['an earlier edit'];
   pt.locked = ['Vox'];
   const r = await pt.call('strip_silence', { ...strip, dry_run: false });
-  assert.match(r.text, /cleared no audio, so nothing was undone/);
+  assert.match(r.text, /No audio was cleared.*nothing was undone/);
   assert.deepEqual(pt.undoStack, ['an earlier edit']);
   assert.equal(vox.clips.length, 1);
 });
@@ -254,4 +255,144 @@ test('a file that is not a rules file is refused without quoting it', () => {
   fs.writeFileSync(file, 'password=hunter2');
   assert.throws(() => loadRules(file), (e: Error) => /could not be read as JSON/.test(e.message) && !/password|hunter/.test(e.message));
   assert.throws(() => loadRules(path.join(home, 'secret.txt')), /must be a \.json file/);
+});
+
+test('a chain of renames that ends at a name held elsewhere stops', async () => {
+  const pt = new FakeProTools();
+  pt.add('Kick');
+  pt.add('Snare');
+  await pt.call('snapshot_tracks', { label: 'chain' });
+  pt.tracks[1].name = 'Kick';
+  pt.tracks[0].name = 'Drum';
+  pt.add('Snare');
+  const r = await pt.call('restore_tracks', { label: 'chain', fields: ['name'] });
+  assert.match(r.text, /"Drum" was not renamed: "Kick" is taken/);
+  assert.deepEqual(pt.tracks.map((t) => t.name), ['Drum', 'Kick', 'Snare']);
+
+  // The last link is refused by Pro Tools, as when an orphan playlist holds the name.
+  const send = pt.sendRequest.bind(pt);
+  pt.sendRequest = async (id: number, body: any) => (body?.new_name === 'D' ? { header: { status: 'Failed' } } : send(id, body));
+  const tracks = [{ track: 'Drum', new_name: 'Kick' }, { track: 'Kick', new_name: 'Snare' }, { track: 'Snare', new_name: 'D' }];
+  assert.ok((await pt.call('organize_tracks', { tracks, dry_run: false })).isError);
+  assert.deepEqual(pt.tracks.map((t) => t.name), ['Drum', 'Kick', 'Snare']);
+});
+
+/** Five gaps, on a track with an earlier edit to undo. */
+function fiveGaps() {
+  const pt = new FakeProTools();
+  const file = writeWav(path.join(folder(), 'five.wav'), 11, [(t) => (Math.floor(t) % 2 ? 0 : 0.5)]);
+  const vox = pt.add('Vox', { format: 'TFormat_Mono' });
+  pt.addClip(vox, file, 0, 11 * RATE);
+  pt.undoStack = [JSON.stringify([[]])];
+  const send = pt.sendRequest.bind(pt);
+  let clears = 0;
+  /** Act on the nth Clear. */
+  const onClear = (act: (n: number) => 'fail' | 'ignore' | 'lost' | void) => {
+    const id = pt.getCommandRegistry().resolve('Clear');
+    pt.sendRequest = async (command: number, body: any) => {
+      const what = command === id ? act(++clears) : undefined;
+      if (what === 'ignore') return { header: { status: 'Completed' } };
+      if (what === 'lost') await send(command, body);
+      if (what) throw new Error('connection lost');
+      return send(command, body);
+    };
+  };
+  return { pt, vox, onClear };
+}
+
+test('strip_silence counts only cuts it has seen when a step fails between checks', async () => {
+  // The third does nothing and the fourth fails: back to the first check.
+  const a = fiveGaps();
+  a.onClear((n) => (n === 3 ? 'ignore' : n === 4 ? 'fail' : undefined));
+  const mixed = await a.pt.call('strip_silence', { ...strip, dry_run: false });
+  assert.match(mixed.text, /Stopped after 1 of 5 cuts: connection lost\. The cuts since .* were undone[\s\S]*undo 1 time\./);
+  assert.equal(a.vox.clips.length, 2);
+  assert.equal(a.pt.undoStack.length, 2);
+
+  // The fourth fails with three good cuts made, and with the reply lost after it was made.
+  for (const [what, cuts] of [['fail', 3], ['lost', 4]] as const) {
+    const b = fiveGaps();
+    b.onClear((n) => (n === 4 ? what : undefined));
+    const r = await b.pt.call('strip_silence', { ...strip, dry_run: false });
+    assert.match(r.text, new RegExp(`Stopped after ${cuts} of 5 cuts[\\s\\S]*undo ${cuts} times`));
+    assert.equal(b.pt.undoStack.length, cuts + 1);
+  }
+
+  // Nothing can be read any more: no undo count is given.
+  const c = fiveGaps();
+  c.onClear((n) => { if (n === 3) c.pt.failing.set('ExportSessionInfoAsText', 'gone'); return n === 3 ? 'fail' : undefined; });
+  const blind = await c.pt.call('strip_silence', { ...strip, dry_run: false });
+  assert.match(blind.text, /up to 2 more cuts may have been made[\s\S]*number of steps is not known/);
+  assert.doesNotMatch(blind.text, /To undo, undo/);
+});
+
+test('strip_silence leaves no track selected if none was', async () => {
+  const { pt } = stripSetup();
+  await pt.call('strip_silence', { ...strip, dry_run: false });
+  assert.deepEqual(pt.selected, []);
+});
+
+test('snapshots taken in the same moment are kept apart', async () => {
+  const pt = new FakeProTools();
+  pt.add('A.01');
+  pt.add('B.01');
+  const results = await Promise.all(['A.01', 'B.01'].map((t) => pt.call('clean_up_names', { track_names: [t], dry_run: false })));
+  const labels = results.map((r) => r.text.match(/label "([^"]+)"/)![1]);
+  assert.notEqual(labels[0], labels[1]);
+  await pt.call('restore_tracks', { label: labels[0], fields: ['name'] });
+  assert.deepEqual(pt.tracks.map((t) => t.name), ['A.01', 'B.01']);
+});
+
+test('an output that cannot be read is reported when saving and restoring', async () => {
+  const pt = new FakeProTools();
+  pt.add('A');
+  pt.add('M', { type: 'TT_Midi' });
+  pt.failing.set('GetTrackMainOutputAssignments', 'busy');
+  const saved = await pt.call('snapshot_tracks', { label: 'outputs' });
+  assert.match(saved.text, /output of "A" could not be read/);
+  assert.doesNotMatch(saved.text, /"M"/);
+  pt.failing.clear();
+  assert.match((await pt.call('restore_tracks', { label: 'outputs' })).text, /A: its output is not in the snapshot/);
+});
+
+test('a call that waits too long is given up and never run; stop does not wait', async () => {
+  const pt = new FakeProTools();
+  pt.add('A');
+  const send = pt.sendRequest.bind(pt);
+  let answer = () => {};
+  const dialog = new Promise<void>((resolve) => (answer = resolve));
+  let stuck = true;
+  pt.sendRequest = async (id: number, body: any) => {
+    if (stuck) { stuck = false; await dialog; }
+    return send(id, body);
+  };
+  const first = pt.call('snapshot_tracks', { label: 'slow' });
+  await assert.rejects(handleToolCall('organize_tracks', { tracks: [{ track: 'A', new_name: 'B' }], dry_run: false }, pt, 50), /snapshot_tracks has not finished/);
+  await handleToolCall('stop', {}, pt, 50);
+  await handleToolCall('ptsl_command', { command: 'CancelBatchJob', params: { id: 'x' } }, pt, 50);
+  answer();
+  assert.equal((await first).isError, false);
+  await pt.call('snapshot_tracks', { label: 'after' });
+  assert.equal(pt.tracks[0].name, 'A');
+});
+
+test('import_stems lists a track that landed in the wrong place, and keeps mono copies after a failed import', async () => {
+  const pt = new FakeProTools();
+  const dir = folder();
+  writeWav(path.join(dir, 'x.wav'), 1, [tone, tone]);
+  const send = pt.sendRequest.bind(pt);
+  pt.sendRequest = async (id: number, body: any) => {
+    const r = await send(id, body);
+    pt.tracks.forEach((t) => (t.parent = ''));
+    return r;
+  };
+  const args = { files: [dir], tracks: [{ file: 'x.wav', folder: 'F' }], use_rules: false, dry_run: false };
+  const r = await pt.call('import_stems', args);
+  assert.match(r.text, /not inside "F"/);
+  assert.equal(JSON.parse(r.text.match(/track_ids: (\[.*\])/)![1]).length, 2);
+
+  pt.failing.set('ImportAudioToClipList', 'half done');
+  const kept = (await pt.call('import_stems', { ...args, tracks: [] })).text.match(/mono copies in (.*?), which has been kept/)![1];
+  assert.ok(fs.existsSync(kept));
+  fs.rmSync(kept, { recursive: true });
 });

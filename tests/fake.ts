@@ -240,7 +240,9 @@ export class FakeProTools extends PTSLClient {
       case 'SetEditMode': this.editMode = b.edit_mode; return {};
       case 'GetEditModeOptions': return { edit_mode_options: this.editOptions };
       case 'SetEditModeOptions': this.editOptions = b.edit_mode_options; return {};
-      case 'SelectTracksByName': this.selected = b.track_names; return {};
+      case 'SelectTracksByName':
+        this.selected = b.selection_mode === 'SMode_Subtract' ? this.selected.filter((n) => !b.track_names.includes(n)) : b.track_names;
+        return {};
       case 'Clear': {
         if (this.selected.some((s) => this.locked.includes(s))) return {};
         this.undoStack.push(JSON.stringify(this.tracks.map((t) => t.clips)));
@@ -253,7 +255,11 @@ export class FakeProTools extends PTSLClient {
         }
         return {};
       }
-      case 'Undo': { const clips = JSON.parse(this.undoStack.pop()!); this.tracks.forEach((t, i) => (t.clips = clips[i])); return {}; }
+      case 'Undo': {
+        assert.equal(b.levels, 1, 'without levels, the proto default is 0');
+        const clips = JSON.parse(this.undoStack.pop()!); this.tracks.forEach((t, i) => (t.clips = clips[i]));
+        return {};
+      }
       case 'ExportSessionInfoAsText': {
         assert.equal(b.location_type, 'TLType_Samples');
         const lines = ['SESSION NAME:\tSong', '', 'T R A C K  L I S T I N G'];

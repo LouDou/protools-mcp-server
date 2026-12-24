@@ -15,7 +15,8 @@ export const stripTools = [
       'Clear the silent parts of the clips on some audio tracks. dry_run is true by default and returns the ranges: show them before running. ' +
       'Silence is found in the source files, so clip gain and plug-ins do not affect it. Runs in Slip mode with automation left alone, both restored afterwards. ' +
       'The timeline is checked after the first cut, regularly after it, and at the end; if anything else moved, the cuts since the last good check are undone and the run stops. ' +
-      'Clip groups, faded or warped clips and clips that are silent throughout are skipped and reported. Each cut is one step of Pro Tools\' undo. Requires `clipboard`.',
+      'Clip groups, clips whose length differs from their source and clips that are silent throughout are skipped and reported. ' +
+      'PTSL does not show Elastic Audio: ask the user to render or commit warped tracks first, or sound may be cut. Each cut is one step of Pro Tools\' undo. Requires `clipboard`.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -35,6 +36,8 @@ export const stripTools = [
 
 /** Cuts between timeline checks, well inside the length of Pro Tools' undo queue. */
 const CHECK_EVERY = 20;
+
+const ELASTIC_AUDIO = 'Tracks using Elastic Audio must be rendered or committed first: PTSL does not show warping inside a clip, so the silence found in the file may not be silent on the track.';
 
 interface Cut { track: string; start: number; end: number }
 
@@ -172,7 +175,7 @@ async function stripSilence(client: PTSLClient, args: any): Promise<ToolResult> 
     return success([
       '**Plan** (nothing has been changed)', '',
       `Below ${options.thresholdDb} dB for ${options.minSilence} s or more: ${cuts.length} ranges, ${formatSeconds(total / sampleRate)} in all.`,
-      ...cuts.map(describe), ...skippedLines, '', 'Run again with dry_run: false to clear them.',
+      ...cuts.map(describe), ...skippedLines, '', `Check first: ${ELASTIC_AUDIO}`, '', 'Run again with dry_run: false to clear them.',
     ].join('\n'));
   }
 
@@ -185,8 +188,12 @@ async function stripSilence(client: PTSLClient, args: any): Promise<ToolResult> 
   if (!mode || !editOptions) return failure('Could not read the edit mode, so nothing was changed.');
 
   const problems: string[] = [];
-  let done = 0;
+  let sent = 0;
+  /** Cuts seen on the timeline. */
   let checked = 0;
+  /** The timeline holds something other than the checked cuts, or could not be read. */
+  let uncertain = false;
+  const holds = async (count: number) => expected(await readTimeline(client), []) === expected(timeline, cuts.slice(0, count));
   try {
     // In Shuffle, clearing a range would pull everything after it earlier.
     await sendStep(client, 'SetEditMode', CommandId.SetEditMode, { edit_mode: 'EMode_Slip' });
@@ -203,37 +210,50 @@ async function stripSilence(client: PTSLClient, args: any): Promise<ToolResult> 
         selectedTrack = cut.track;
       }
       await selectSamples(client, cut.start, cut.end);
+      // Counted first: a request that fails may have been carried out.
+      sent++;
       await sendStep(client, 'Clear', CommandId.Clear);
-      done++;
-      if (done !== 1 && done % CHECK_EVERY !== 0 && done !== cuts.length) continue;
-      if (expected(await readTimeline(client), []) === expected(timeline, cuts.slice(0, done))) {
-        checked = done;
-        continue;
-      }
-      // A Clear that did nothing left no undo step, so undoing it would take back the user's own last edit.
-      const good = expected(timeline, cuts.slice(0, checked));
-      let steps = done - checked;
-      let back = expected(await readTimeline(client), []) === good;
-      const untouched = back;
-      while (!back && steps-- > 0) {
-        await sendStep(client, 'Undo', CommandId.Undo);
-        back = expected(await readTimeline(client), []) === good;
-      }
-      done = checked;
-      throw new Error(untouched
-        ? 'Pro Tools reported success but cleared no audio, so nothing was undone. A locked clip does this. So does a track that is showing automation, which may then have lost some: look at Edit > Undo in Pro Tools.'
-        : 'the timeline was not as expected (an edit group or a locked clip can do this). ' +
-          (back ? 'The cuts since the last good check were undone.' : 'Undoing did NOT bring the timeline back: check Pro Tools.'));
+      if (sent !== 1 && sent % CHECK_EVERY !== 0 && sent !== cuts.length) continue;
+      if (!(await holds(sent))) throw new Error('the timeline was not as expected (an edit group or a locked clip can do this)');
+      checked = sent;
     }
   } catch (error) {
-    problems.push(`Stopped after ${done} of ${cuts.length} cuts: ${errorText(error)}`);
+    let outcome = '';
+    try {
+      if (sent > checked) {
+        if (await holds(sent)) checked = sent;
+        else if (sent - 1 > checked && (await holds(sent - 1))) checked = sent - 1;
+        else {
+          // A Clear that did nothing left no undo step, so undoing it would take back the user's own last edit.
+          let steps = sent - checked;
+          let back = await holds(checked);
+          outcome = back
+            ? ' No audio was cleared since the last good check, so nothing was undone. A locked clip does this. So does a track that is showing automation, which may then have lost some: look at Edit > Undo in Pro Tools.'
+            : ' The cuts since the last good check were undone.';
+          while (!back && steps-- > 0) {
+            await sendStep(client, 'Undo', CommandId.Undo, { levels: 1 });
+            back = await holds(checked);
+          }
+          if (!back) {
+            uncertain = true;
+            outcome = ' Undoing did NOT bring the timeline back: check Pro Tools.';
+          }
+        }
+      }
+    } catch (failed) {
+      uncertain = true;
+      outcome = ` The timeline could not be checked after that (${errorText(failed)}), so up to ${sent - checked} more cuts may have been made: check Pro Tools.`;
+    }
+    problems.push(`Stopped after ${checked} of ${cuts.length} cuts: ${errorText(error)}.${outcome}`);
   }
   for (const [what, restore] of [
     ['the edit options', () => sendStep(client, 'SetEditModeOptions', CommandId.SetEditModeOptions, { edit_mode_options: editOptions })],
     ['the edit mode', () => sendStep(client, 'SetEditMode', CommandId.SetEditMode, { edit_mode: mode })],
     ['the track selection', async () => {
       const selected = allTracks.filter((t) => !/None$/.test(String(t.track_attributes?.is_selected ?? 'None'))).map((t) => t.name);
-      if (selected.length) await sendStep(client, 'SelectTracksByName', CommandId.SelectTracksByName, { track_names: selected, selection_mode: 'SMode_Replace' });
+      await sendStep(client, 'SelectTracksByName', CommandId.SelectTracksByName, selected.length
+        ? { track_names: selected, selection_mode: 'SMode_Replace' }
+        : { track_names: names, selection_mode: 'SMode_Subtract' });
     }],
     ['the selection', () => selectSamples(client, selection.start, selection.end)],
   ] as [string, () => Promise<unknown>][]) {
@@ -245,9 +265,10 @@ async function stripSilence(client: PTSLClient, args: any): Promise<ToolResult> 
   }
   return {
     ...success([
-      `Cleared ${done} of ${cuts.length} silent ranges${problems.length ? '' : `, ${formatSeconds(total / sampleRate)} in all. The timeline was checked`}.`,
+      `Cleared ${checked} of ${cuts.length} silent ranges${problems.length ? '' : `, ${formatSeconds(total / sampleRate)} in all. The timeline was checked`}.`,
       ...(problems.length ? problems.map((p) => `Problem: ${p}`) : []), ...skippedLines,
-      ...(done ? ['', `To undo, undo ${done} time${done === 1 ? '' : 's'}.`] : []),
+      ...(uncertain ? ['', 'Look at Edit > Undo in Pro Tools before undoing anything: the number of steps is not known.']
+        : checked ? ['', `To undo, undo ${checked} time${checked === 1 ? '' : 's'}.`] : []),
     ].join('\n')),
     ...(problems.length ? { isError: true } : {}),
   };

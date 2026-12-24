@@ -22,10 +22,16 @@ into it come from `GetClipList` and `GetFileLocation`.
   Undo is only sent while the timeline differs: a `Clear` that had no effect, as
   over a locked clip ([CR15](cr15-clip-locks.md)), leaves no undo step, and
   undoing it would take back an earlier edit;
+- if a step fails between checks, the timeline is read before anything is
+  reported, and only cuts seen on it are counted;
 - a stereo clip is only cut where both channels are silent.
 
 **Skipped and reported:** clip groups, clips whose length differs from their
-source (faded, warped or varisped), files that are missing or not WAV or AIFF,
+source (faded or varisped), files that are missing or not WAV or AIFF,
 files at another sample rate, and clips that are silent throughout.
+
+**Elastic Audio is not detected.** Warping inside a clip leaves its ends in
+place, and PTSL has no field that shows it, so the silence in the file may not be
+silent on the track. The plan says to render or commit such tracks first.
 
 Detection reads the source file, so clip gain and inserts do not affect it.

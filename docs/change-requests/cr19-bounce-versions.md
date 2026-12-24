@@ -38,7 +38,9 @@ caller doing it step by step can leave a mute behind.
 - **Bounces outlast a tool call.** The work runs as a job: `get_bounce_status`
   waits for or reports on it, `cancel_bounce` stops after the current file.
   Other tools are refused while it runs, since they would alter the bounce. At
-  any time, tools that use Pro Tools take turns rather than overlap.
+  any time, tools that use Pro Tools take turns rather than overlap. A call that
+  has waited 30 seconds is given up without being run, naming the tool that is
+  running; `stop` and cancelling a batch job do not wait.
 
 **Limits:** inserts and sends cannot be bypassed over PTSL. To leave out master
 processing, choose a bus ahead of the master as `mix_source`.

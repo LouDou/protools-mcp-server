@@ -1,7 +1,7 @@
 import { PTSLClient } from '../grpc/client.js';
 import { PermissionGroup } from '../grpc/commands.js';
 import { loadRules, matchRule } from '../rules.js';
-import { automaticLabel, renameTracks, takeSnapshot } from '../snapshots.js';
+import { automaticLabel, missingOutputs, renameTracks, takeSnapshot } from '../snapshots.js';
 import { TRACK_SETTINGS_SCHEMA, TrackSettings, applySettings, checkSettings, describeSettings } from '../trackSettings.js';
 import { ToolResult, errorText, failure, listTracks, requirePermissions, success, tracksNamed } from './support.js';
 
@@ -158,7 +158,7 @@ async function organizeTracks(client: PTSLClient, args: any): Promise<ToolResult
   const structural = items.some((i: any) => i.newName !== i.track || i.settings.output_bus || i.settings.like_track);
   if (structural) requirePermissions(client, 'renaming or routing tracks', [PermissionGroup.TRACK_STRUCTURE]);
   const label = automaticLabel('organize');
-  await takeSnapshot(client, label, true);
+  notes.push(...missingOutputs(await takeSnapshot(client, label, true)));
   const problems: string[] = [];
   // Settings go first, while the names given are still the tracks' names.
   for (const item of items) problems.push(...(await applySettings(client, item.track, item.settings)));

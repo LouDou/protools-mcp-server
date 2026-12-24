@@ -1,5 +1,5 @@
 import { PTSLClient } from '../grpc/client.js';
-import { SNAPSHOT_FIELDS, SnapshotField, listSnapshots, loadSnapshot, restoreSnapshot, takeSnapshot } from '../snapshots.js';
+import { SNAPSHOT_FIELDS, SnapshotField, listSnapshots, loadSnapshot, missingOutputs, restoreSnapshot, takeSnapshot } from '../snapshots.js';
 import { ToolResult, errorText, failure, success } from './support.js';
 import { paletteIndex } from './tracks.js';
 
@@ -38,7 +38,7 @@ export async function handleSnapshotTool(toolName: string, args: any, client: PT
   try {
     if (toolName === 'snapshot_tracks') {
       const snapshot = await takeSnapshot(client, String(args.label ?? ''), args.include_outputs ?? true);
-      return success(`Saved the state of ${snapshot.tracks.length} tracks in "${snapshot.session_name}" as "${snapshot.label}".`);
+      return success(`Saved the state of ${snapshot.tracks.length} tracks in "${snapshot.session_name}" as "${snapshot.label}".${missingOutputs(snapshot).map((n) => `\n${n}`).join('')}`);
     }
     if (!args.label) {
       const snapshots = listSnapshots();

@@ -178,9 +178,9 @@ export async function handleEditingTool(
     case 'group_clips':
       return await groupClips(client, args);
     case 'undo':
-      return await performEdit(client, CommandId.Undo, 'Undo');
+      return await performEdit(client, CommandId.Undo, 'Undo', { levels: 1 });
     case 'redo':
-      return await performEdit(client, CommandId.Redo, 'Redo');
+      return await performEdit(client, CommandId.Redo, 'Redo', { levels: 1 });
     default:
       throw new Error(`Unknown editing tool: ${toolName}`);
   }
@@ -561,9 +561,9 @@ async function clipboardEdit(
  *   }
  * }
  */
-async function performEdit(client: PTSLClient, commandId: number, commandName: string) {
+async function performEdit(client: PTSLClient, commandId: number, commandName: string, body: any = {}) {
   try {
-    const response = await client.sendRequest(commandId);
+    const response = await client.sendRequest(commandId, body);
 
     if (response.header?.status === 'Failed') {
       const errorJson = response.response_error_json || '{}';

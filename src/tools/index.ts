@@ -43,9 +43,18 @@ export const allTools = [
 ];
 
 /** Tools that may run at any time: they follow a bounce, or do not involve Pro Tools. */
-const UNQUEUED = new Set([...audioFileTools.map((t) => t.name), 'get_bounce_status', 'cancel_bounce']);
+const UNQUEUED = new Set([
+  ...audioFileTools.map((t) => t.name), 'get_bounce_status', 'cancel_bounce',
+  // These read the index that refresh_pro_tools_index made.
+  'get_timeline_tracks', 'get_timeline_clips', 'search_timeline',
+]);
+
+/** Calls that are needed when another one is stuck, and cannot upset it. */
+const isUrgent = (toolName: string, args: any) =>
+  toolName === 'stop' || (toolName === 'ptsl_command' && /^(CId_)?CancelBatchJob$/.test(String(args?.command)));
 
 let queue: Promise<unknown> = Promise.resolve();
+let running = '';
 
 function refuseWhileBouncing(): void {
   // Anything else sent to Pro Tools during a bounce could end up in the file.
@@ -57,16 +66,33 @@ function refuseWhileBouncing(): void {
 /**
  * Run a tool. Tools take turns: many are a sequence of commands that relies on
  * the selection, mutes or edit mode it has just set, which another would change.
+ * A call that waits too long is given up without being run, so that a dialog in
+ * Pro Tools does not leave every later call hanging.
  */
-export async function handleToolCall(toolName: string, args: any, client: PTSLClient): Promise<any> {
+export async function handleToolCall(toolName: string, args: any, client: PTSLClient, patience = 30_000): Promise<any> {
   if (UNQUEUED.has(toolName)) return routeToolCall(toolName, args, client);
   refuseWhileBouncing();
-  const turn = queue.then(() => {
+  if (isUrgent(toolName, args)) return routeToolCall(toolName, args, client);
+
+  let givenUp = false;
+  let timer: NodeJS.Timeout | undefined;
+  const tooLong = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      givenUp = true;
+      reject(new Error(
+        `${toolName} was not run: ${running} has not finished. If it should have by now, Pro Tools may be showing a dialog that has to be answered.`
+      ));
+    }, patience);
+  });
+  const turn = queue.then(async () => {
+    if (givenUp) return;
+    clearTimeout(timer);
     refuseWhileBouncing();
+    running = toolName;
     return routeToolCall(toolName, args, client);
   });
   queue = turn.catch(() => undefined);
-  return turn;
+  return Promise.race([turn, tooLong]);
 }
 
 /**
