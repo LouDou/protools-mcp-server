@@ -144,12 +144,15 @@ async function chooseBuses(client: PTSLClient, groups: Planned[], reserved: stri
 /** The manual steps of a group. `done` leaves out those that were seen to be finished. */
 function checklist(g: BoxedGroup, done: { moved?: boolean; named?: string[] } = {}): string[] {
   const { folder, sum, parallel, buses } = g;
+  /** What the bus is called at the moment. */
+  const bus = (old: string, wanted: string) => (done.named?.includes(wanted) ? `bus "${wanted}"` : old);
+  const parallelBus = parallel && bus(buses.parallel!, parallel.name);
   const rename = [[buses.folder, folder.name], [buses.sum, sum.name], ...(parallel ? [[buses.parallel!, parallel.name]] : [])]
     .filter(([from, to]) => from !== to && !done.named?.includes(to));
   const steps = [
     ...(done.moved ? [] : [`Drag ${quoted(g.tracks.map((t) => t.name))} into "${folder.name}", below "${(parallel ?? sum).name}". If Pro Tools offers to route them to the folder, decline: they go to "${sum.name}".`]),
-    `Set the inputs: "${folder.name}" → ${buses.folder}; "${sum.name}" → ${buses.sum}${parallel ? `; "${parallel.name}" → ${buses.parallel}` : ''}.`,
-    ...(parallel ? [`On "${sum.name}", add a send to ${buses.parallel} and set its level (0 dB for a full parallel feed).`] : []),
+    `Set the inputs: "${folder.name}" → ${bus(buses.folder, folder.name)}; "${sum.name}" → ${bus(buses.sum, sum.name)}${parallel ? `; "${parallel.name}" → ${parallelBus}` : ''}.`,
+    ...(parallel ? [`On "${sum.name}", add a send to ${parallelBus} and turn it up (0 dB for a full parallel feed; a new send can start at -∞).`] : []),
     ...(rename.length ? [`Rename the buses in Setup > I/O > Bus, by double-clicking each name: ${rename.map(([from, to]) => `${from} → ${to}`).join('; ')}.`] : []),
     `Colour the buses there too, if wanted: click to the left of each name${g.color ? ` and choose ${g.color}, like the tracks` : ''}.`,
   ];
@@ -266,6 +269,10 @@ async function check(client: PTSLClient, args: any): Promise<ToolResult> {
     lines.push(!toFolder || usual === toFolder ? `- "${sum.name}" and the tracks do not go to separate buses, so something has been routed differently.`
       : strays.length ? `- Routed differently from the rest: ${quoted(strays)}` : '- The outputs agree with each other.');
     const named = [folder.name, sum.name, ...(parallel ? [parallel.name] : [])].filter((n) => inUse.includes(n));
+    // No track goes to the parallel's bus, so only a send or an input can have brought it into use.
+    if (parallel && [parallel.name, saved.buses.parallel!].some((n) => inUse.includes(n))) {
+      lines.push(`- The bus for "${parallel.name}" is in use by a send or an input. PTSL does not show which, or the send's level.`);
+    }
     const ref = (t: any): TrackRef => ({ id: t.id, name: t.name });
     lines.push('Left to do, or to confirm by eye, as PTSL does not show inputs, sends or bus colours:', ...checklist({
       ...saved, folder: ref(folder), sum: ref(sum), ...(parallel ? { parallel: ref(parallel) } : {}), tracks: outside.length ? outside.map(ref) : tracks.map(ref),

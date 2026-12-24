@@ -1,6 +1,6 @@
 # CR29 — Set up mix groups from a tracking session
 
-**Status:** Implemented. Creating and routing a group are verified live on 2026.4; the check after the manual steps is tested against a simulated Pro Tools only.
+**Status:** Implemented. Verified live on 2026.4, including the check after the manual steps.
 
 **Severity: medium.** Turning a tracking session into a mix session repeats one
 pattern for drums, vocals, backing vocals, guitars and so on:
@@ -31,7 +31,8 @@ has no bus as its input.
   tracks are not duplicated to get them into the folder: that would lose
   plug-ins, automation and playlists.
 - The groups and their buses are kept in `~/.protools-mcp/groups.json` by session,
-  so a later call does not take a bus that only an input or a send uses, which
-  PTSL does not show.
+  so a later call does not take the parallel's bus, which counts as unused until
+  the user has added the send or set the input.
 - `check_boxed_groups` reads back what PTSL shows (folder members, outputs, bus
-  names) and repeats the steps that are left or cannot be seen.
+  names) and repeats the steps that are left or cannot be seen. A bus that only a
+  send or an input uses is listed as in use, without telling which of the two.

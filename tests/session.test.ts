@@ -722,6 +722,7 @@ test('boxed groups are planned, built on free buses, and checked', async () => {
   renamePaths(pt, { 'Bus 1-2': ['[]Drums'], 'Bus 3-4': ['ΣDrums'] });
   const checked = (await pt.call('check_boxed_groups', { name: 'Drums' })).text;
   assert.match(checked, /All tracks are in[\s\S]*outputs agree/);
+  assert.match(checked, /"ΣDrums" → bus "ΣDrums"; "Para_Drums" → Bus 5-6/);
   assert.ok(!/Drag|Bus 1-2 →|Bus 3-4 →/.test(checked) && /Bus 5-6 → Para_Drums/.test(checked), checked);
 });
 
