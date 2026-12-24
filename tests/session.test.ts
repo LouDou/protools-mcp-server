@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as path from 'path';
 import { test } from 'node:test';
-import { matchRule } from '../src/rules.js';
+import { loadRules, matchRule } from '../src/rules.js';
 import { cleanName, planCleanNames } from '../src/tools/organize.js';
 import { FakeProTools, RATE, writeWav } from './fake.js';
 
@@ -247,4 +247,11 @@ test('restore_tracks does not give one track the state of another that took its 
   pt.tracks[0].name = 'A';
   await pt.call('restore_tracks', { label: 'names' });
   assert.equal(pt.tracks[0].height, 'THeight_Small');
+});
+
+test('a file that is not a rules file is refused without quoting it', () => {
+  const file = path.join(home, 'secret.json');
+  fs.writeFileSync(file, 'password=hunter2');
+  assert.throws(() => loadRules(file), (e: Error) => /could not be read as JSON/.test(e.message) && !/password|hunter/.test(e.message));
+  assert.throws(() => loadRules(path.join(home, 'secret.txt')), /must be a \.json file/);
 });

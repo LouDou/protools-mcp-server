@@ -44,11 +44,18 @@ export const defaultRulesPath = () => path.join(getConfigDir(), 'rules.json');
 /** The user's rules, or none if the default file does not exist. Throws if a file is malformed. */
 export function loadRules(file?: string): InstrumentRule[] {
   const source = file ?? defaultRulesPath();
+  if (path.extname(source).toLowerCase() !== '.json') throw new Error('The rules file must be a .json file.');
   if (!fs.existsSync(source)) {
     if (file) throw new Error(`No rules file at ${file}.`);
     return [];
   }
-  const rules = JSON.parse(fs.readFileSync(source, 'utf8'))?.instruments;
+  let rules: any;
+  try {
+    rules = JSON.parse(fs.readFileSync(source, 'utf8'))?.instruments;
+  } catch {
+    // The parser's message quotes the file, which may not be a rules file at all.
+    throw new Error(`${source} could not be read as JSON.`);
+  }
   if (!Array.isArray(rules) || rules.some((r) => typeof r?.name !== 'string' || !r.name)) {
     throw new Error(`${source} must hold { "instruments": [{ "name": "...", "keywords": [...] }] }.`);
   }
