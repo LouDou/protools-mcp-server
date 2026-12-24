@@ -2,7 +2,7 @@ import { PTSLClient } from '../grpc/client.js';
 import { CommandId } from '../grpc/commands.js';
 import { forgetBus, rememberedBus, sourceNames } from '../buses.js';
 import { trackOutput } from '../snapshots.js';
-import { isFolderTrack, sendStep } from './support.js';
+import { errorText, isFolderTrack, sendStep } from './support.js';
 
 /**
  * Track management MCP tools
@@ -906,22 +906,35 @@ export async function assignOutput(
   client: PTSLClient, trackNames: string[], output: { signalpath_ids?: string[]; bus_name?: string; like_track?: string }
 ): Promise<void> {
   const ids = await resolveOutput(client, output);
-  const before: { id: string; output: string[] }[] = [];
+  const before: { id: string; name: string; output: string[] }[] = [];
   if (output.bus_name) {
     for (const track of (await fetchTracks(client)).filter((t) => trackNames.includes(t.name))) {
-      before.push({ id: track.id, output: await trackOutput(client, track.id) });
+      before.push({ id: track.id, name: track.name, output: await trackOutput(client, track.id) });
     }
   }
   await sendStep(client, 'SetTrackMainOutputAssignments', CommandId.SetTrackMainOutputAssignments, { track_names: trackNames, signalpath_ids: ids });
-  if (!output.bus_name || (await sourceNames(client, 'EMSType_Bus')).includes(output.bus_name)) return;
-
-  await forgetBus(client, output.bus_name);
-  for (const track of before) {
-    await (track.output.length
-      ? sendStep(client, 'Restoring the output', CommandId.SetTrackMainOutputAssignments, { track_ids: [track.id], signalpath_ids: track.output })
-      : sendStep(client, 'Restoring the output', CommandId.ClearTrackMainOutputAssignments, { track_ids: [track.id] }));
+  if (!output.bus_name) return;
+  let inUse: string[];
+  try {
+    inUse = await sourceNames(client, 'EMSType_Bus');
+  } catch (error) {
+    throw new Error(`The outputs were changed, but could not be checked against bus "${output.bus_name}": ${errorText(error)}`);
   }
-  throw new Error(`Bus "${output.bus_name}" did not come into use, so its id is out of date and the outputs were put back. Run find_buses again.`);
+  if (inUse.includes(output.bus_name)) return;
+
+  const stuck: string[] = [];
+  for (const track of before) {
+    try {
+      await (track.output.length
+        ? sendStep(client, 'Restoring the output', CommandId.SetTrackMainOutputAssignments, { track_ids: [track.id], signalpath_ids: track.output })
+        : sendStep(client, 'Restoring the output', CommandId.ClearTrackMainOutputAssignments, { track_ids: [track.id] }));
+    } catch (error) {
+      stuck.push(`"${track.name}" (${errorText(error)})`);
+    }
+  }
+  const outcome = stuck.length ? `These tracks could not be put back and have the wrong output: ${stuck.join(', ')}.` : 'The outputs were put back.';
+  await forgetBus(client, output.bus_name).catch(() => undefined);
+  throw new Error(`Bus "${output.bus_name}" did not come into use, so its id is out of date. ${outcome} Run find_buses again.`);
 }
 
 async function routeTrackOutput(client: PTSLClient, args: any) {

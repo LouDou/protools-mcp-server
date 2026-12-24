@@ -101,6 +101,8 @@ export interface BusSearch {
   found: Bus[];
   /** Names whose ids could not be told: in use before the search, or neither mono nor stereo. */
   unresolved: string[];
+  /** Ids that exist, or may, but could not be tried, with the reason. */
+  refused: string[];
   /** Why the search ended before the last id, if it did. */
   stopped: string;
   problems: string[];
@@ -109,6 +111,8 @@ export interface BusSearch {
 /** Ids tried past the last valid one, in both directions. Paths made since the session was opened can be 40 further on. */
 const GAP = 96;
 const SEARCH_MS = 40_000;
+/** Time for reading where the search starts, which takes a request per track. */
+const SEED_MS = 10_000;
 const TEMPORARY = 'MCP bus search';
 
 /**
@@ -137,7 +141,7 @@ export async function findBuses(client: PTSLClient, wanted: string[]): Promise<B
   const result: BusSearch = {
     found: known.filter((b) => asked(namesOf(b))),
     unresolved: inUse.filter((n) => !isKnown(n) && asked([n])),
-    stopped: '', problems: [],
+    refused: [], stopped: '', problems: [],
   };
   const sought = wanted.filter((w) => !inUse.includes(w) && !isKnown(w));
   if (wanted.length && !sought.length) return result;
@@ -179,6 +183,7 @@ export async function findBuses(client: PTSLClient, wanted: string[]): Promise<B
     const probe = await create('TType_Audio', 'TFormat_Stereo');
     const seeds = await outputOf(probe);
     for (const track of tracks) {
+      if (Date.now() > deadline - SEARCH_MS + SEED_MS) break;
       try {
         seeds.push(...(await outputOf(track.id)));
       } catch {
@@ -189,13 +194,14 @@ export async function findBuses(client: PTSLClient, wanted: string[]): Promise<B
     if (numbers.length === 0) throw new Error('No track has an output to start the search from.');
     const [lowest, highest] = [Math.min(...numbers), Math.max(...numbers)];
 
+    let refusals = 0;
     /** Try ids in one direction until GAP in a row do not exist. True when there is no need to go on. */
     const scan = async (from: number, step: 1 | -1, atLeast: number): Promise<boolean> => {
       let last = atLeast;
       const reached = (n: number) => { if ((n - last) * step > 0) last = n; };
       for (let n = from; n > 0 && (last - n) * step >= -GAP; n += step) {
         if (Date.now() > deadline) {
-          result.stopped = `The search was stopped after ${SEARCH_MS / 1000} seconds, so some buses may be missing. Run it again to go on: buses found so far are skipped.`;
+          result.stopped = `The search was stopped after ${SEARCH_MS / 1000} seconds, so some buses may be missing. Another run skips the buses found so far, and may get further.`;
           return true;
         }
         if (tried.has(n)) {
@@ -206,9 +212,15 @@ export async function findBuses(client: PTSLClient, wanted: string[]): Promise<B
         try {
           await assign(probe, hex(n));
         } catch (error) {
-          if (!/signal path with id/i.test(errorText(error))) throw error;
           exists = false;
+          if (/signal path with id/i.test(errorText(error))) refusals = 0;
+          else {
+            // One id may be of a kind the track cannot use; several in a row mean something else is wrong.
+            if (++refusals === 3) throw error;
+            result.refused.push(errorText(error));
+          }
         }
+        if (exists) refusals = 0;
         if (exists) reached(n);
         tried.set(n, exists ? await newNames() : []);
         if (sought.length && sought.every((w) => groups().some((g) => g.names.includes(w)))) return true;
@@ -222,6 +234,13 @@ export async function findBuses(client: PTSLClient, wanted: string[]): Promise<B
     const disturbed = await newNames();
     result.unresolved.push(...disturbed.filter((n) => asked([n])));
     const complete = groups(disturbed);
+    // A bus that was in use for a moment only may have given its name to another's ids.
+    const confirmed = new Set<string>();
+    for (const { names, ids } of complete.filter((g) => asked(g.names))) {
+      await assign(probe, hex(ids[0]));
+      const seen = (await newNames()).filter((n) => !disturbed.includes(n));
+      if (seen.join('\n') === names.join('\n')) confirmed.add(hex(ids[0]));
+    }
 
     const masters: Record<string, string> = {};
     for (const { names, ids } of complete) {
@@ -229,7 +248,7 @@ export async function findBuses(client: PTSLClient, wanted: string[]): Promise<B
       const format = { 1: 'Mono', 3: 'Stereo' }[ids.length];
       const ambiguous = complete.some((g) => g.ids !== ids && g.names.some((n) => names.includes(n)));
       let whole = 0;
-      if (format && !ambiguous) {
+      if (format && !ambiguous && confirmed.has(hex(ids[0]))) {
         masters[format] ??= await create('TType_Master', `TFormat_${format}`);
         for (const id of ids) {
           try {

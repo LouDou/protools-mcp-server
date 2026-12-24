@@ -213,6 +213,33 @@ test('find_buses leaves out a bus that something else starts using', async () =>
   assert.match(r.text, /could not be told: .*Bus 1-2/);
 });
 
+test('find_buses goes past an id it cannot try, and is not misled by a bus used for a moment', async () => {
+  const pt = withPaths();
+  const send = pt.sendRequest.bind(pt);
+  let moment = true;
+  pt.sendRequest = async (id: number, body: any) => {
+    const path = body?.signalpath_ids?.[0];
+    if (path === '0x302') return { header: { status: 'Failed' }, response_error_json: JSON.stringify({ errors: [{ command_error_message: 'wrong width' }] }) };
+    // While the ids of Bus 1-2 are tried, A is routed to Talk, whose name comes first in the list.
+    if (moment && path === '0x304') pt.tracks[0].output = ['0x30a'];
+    if (moment && path === '0x307') { pt.tracks[0].output = ['0x301']; moment = false; }
+    return send(id, body);
+  };
+  const r = await pt.call('find_buses', { names: ['Talk'] });
+  assert.ok(!r.text.includes('Talk (stereo'), r.text);
+  assert.match(r.text, /Could not be tried: .*0x302.*wrong width/);
+});
+
+test('tracks that cannot be put back are named', async () => {
+  const pt = withPaths();
+  await pt.call('find_buses', { names: ['Bus 3-4'] });
+  pt.paths.set('0x307', { names: ['Other'], master: 'TFormat_Stereo' });
+  pt.paths.delete('0x301');
+  const r = await pt.call('route_track_output', { action: 'assign', track_names: ['A', 'B'], bus_name: 'Bus 3-4' });
+  assert.match(r.text, /wrong output: "A"/);
+  assert.deepEqual(pt.tracks[1].output, ['0x355']);
+});
+
 test('an id that leads elsewhere is noticed, and the output put back', async () => {
   const pt = withPaths();
   await pt.call('find_buses', { names: ['Bus 3-4'] });

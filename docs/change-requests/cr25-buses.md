@@ -47,7 +47,7 @@ stereo master fader accepts only the pair, which tells them apart.
   track and master faders that it deletes and checks are gone. It remembers the
   ids like those of created buses. The search starts at the outputs of the
   tracks and goes up, then down, until 96 ids in a row do not exist, or for 40
-  seconds; another run goes on from there. An id counts only if the ids on both
+  seconds; another run skips the buses found so far. An id counts only if the ids on both
   sides of its bus were tried, and a bus that something else starts using during
   the search is left out. It never changes the output of a track in the
   session, so a bus that is already in use cannot be found, and `like_track`

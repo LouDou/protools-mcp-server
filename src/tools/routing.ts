@@ -52,7 +52,7 @@ async function findBusesTool(client: PTSLClient, args: any): Promise<ToolResult>
   requirePermissions(client, 'looking up buses with a temporary track', [PermissionGroup.TRACK_STRUCTURE]);
   const names: string[] = args.names ?? [];
   if (!Array.isArray(names) || names.some((n) => typeof n !== 'string' || !n)) return failure('names must be a list of bus names.');
-  const { found, unresolved, stopped, problems } = await findBuses(client, names);
+  const { found, unresolved, refused, stopped, problems } = await findBuses(client, names);
   const partOf = (name: string): Bus | undefined => found.find((b) => b.name !== name && b.names?.includes(name));
   const unusable = names.filter((n) => !found.some((b) => b.name === n));
   const absent = unusable.filter((n) => !partOf(n) && !unresolved.includes(n));
@@ -62,6 +62,7 @@ async function findBusesTool(client: PTSLClient, args: any): Promise<ToolResult>
     ...(unresolved.length ? ['', `Exist, but their ids could not be told: ${unresolved.join(', ')}. For a bus in use, use like_track with a track routed to it.`] : []),
     ...unusable.filter(partOf).map((n) => `"${n}" is one side of "${partOf(n)!.name}", and cannot be routed to by name.`),
     ...(absent.length ? ['', `Not found: ${absent.join(', ')}`] : []),
+    ...(refused.length ? ['', `Could not be tried: ${refused.join('; ')}`] : []),
     ...(stopped ? ['', stopped] : []),
     ...problems.map((p) => `Problem: ${p}`),
   ];
