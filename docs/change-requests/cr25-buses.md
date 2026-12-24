@@ -13,6 +13,8 @@ to come by.
 - `CreateSignalPath` returns the new path's id and name.
 - `GetExportMixSourceList` returns names of buses and outputs, without ids.
 - `GetTrackMainOutputAssignments` returns ids, without names.
+- Ids change every time a session is opened, so a remembered id is only used
+  until then.
 
 Nothing links a name to an id for a bus that already exists. An id can be had
 only from creating the bus, or from a track that is already routed to it.
@@ -22,7 +24,7 @@ only from creating the bus, or from a track that is already routed to it.
 - `create_bus` creates a bus and remembers its id for the session, under
   `~/.protools-mcp/buses.json`. It refuses a name that is already taken. Where
   Pro Tools refuses, the error gives the alternatives: a bus made in I/O Setup
-  and `like_track`, or a routing folder, which makes its own bus.
+  and `like_track`.
 - `route_track_output` with `action: "assign"` also accepts `bus_name`, for a
   remembered bus, or `like_track`, to copy another track's output. An unknown
   `bus_name` gets an error that says to use `like_track`.

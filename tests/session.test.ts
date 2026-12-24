@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as path from 'path';
 import { test } from 'node:test';
+import { PTSLClient } from '../src/grpc/client.js';
+import { CommandId } from '../src/grpc/commands.js';
 import { loadRules, matchRule } from '../src/rules.js';
 import { cleanName, planCleanNames } from '../src/tools/organize.js';
 import { handleToolCall } from '../src/tools/index.js';
@@ -420,4 +422,45 @@ test('stop never starts playback', async () => {
   pt.transport = '';
   assert.ok((await pt.call('stop')).isError);
   assert.equal(pt.transport, '');
+});
+
+test('outputs and bus ids are not used after the session is reopened', async () => {
+  const pt = new FakeProTools();
+  pt.add('A');
+  await pt.call('create_bus', { name: 'Mine' });
+  await pt.call('snapshot_tracks', { label: 'opening' });
+  const open = pt.open!;
+  await pt.call('ptsl_command', { command: 'CloseSession', params: { save_on_close: false } });
+  await pt.call('ptsl_command', { command: 'OpenSession', params: { session_path: open, behavior_options: {} } });
+  pt.tracks[0].output = ['0xnew'];
+  pt.tracks[0].height = 'THeight_Large';
+  const r = await pt.call('restore_tracks', { label: 'opening' });
+  assert.match(r.text, /Main outputs were left alone/);
+  assert.deepEqual([pt.tracks[0].output, pt.tracks[0].height], [['0xnew'], 'THeight_Medium']);
+  assert.ok((await pt.call('route_track_output', { action: 'assign', track_names: ['A'], bus_name: 'Mine' })).isError);
+  assert.deepEqual(pt.tracks[0].output, ['0xnew']);
+});
+
+test('after a reset, a different session is only written to once someone has looked', async () => {
+  const client: any = new PTSLClient(process.env.PTSL_PROTO_PATH!);
+  let open = 'Song';
+  client.ensureReady = async () => {};
+  client.rawSend = async (id: number) => ({ header: { status: 'Completed' }, response_body: id === CommandId.GetSessionName ? { session_name: open } : {} });
+  await client.sendRequest(CommandId.GetSessionName);
+  await client.sendRequest(CommandId.Clear);
+
+  const opening = client.getOpening();
+  client.distrustSession();
+  assert.notEqual(client.getOpening(), opening);
+  await assert.rejects(client.sendRequest(CommandId.Clear), /Write blocked/);
+  await client.sendRequest(CommandId.ExportSessionInfoAsText, { output_type: 'ESIOType_String' });
+  await client.sendRequest(CommandId.GetSessionName);
+  await client.sendRequest(CommandId.Clear);
+
+  client.distrustSession();
+  open = 'Other';
+  await client.sendRequest(CommandId.GetSessionName);
+  await assert.rejects(client.sendRequest(CommandId.Clear), /'Other' \(previously 'Song'\)/);
+  await handleToolCall('get_session_info', {}, client);
+  await client.sendRequest(CommandId.Clear);
 });

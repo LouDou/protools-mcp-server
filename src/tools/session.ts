@@ -131,6 +131,9 @@ async function getSessionInfo(client: PTSLClient) {
     const pathResponse = await client.sendRequest(CommandId.GetSessionPath);
     const sampleRateResponse = await client.sendRequest(CommandId.GetSessionSampleRate);
 
+    // The caller sees which session this is, so writes are allowed again after a reset.
+    if (nameResponse.response_body?.session_name) client.confirmSession(nameResponse.response_body.session_name);
+
     const sessionInfo = {
       name: nameResponse.response_body?.session_name || 'Unknown',
       path: pathResponse.response_body?.session_path?.path || 'Unknown',
@@ -201,6 +204,9 @@ async function getSessionOverview(client: PTSLClient) {
       client.sendRequest(CommandId.GetEditTool),
       client.sendRequest(CommandId.GetTrackList),
     ]);
+
+    // The caller sees which session this is, so writes are allowed again after a reset.
+    if (nameResponse.response_body?.session_name) client.confirmSession(nameResponse.response_body.session_name);
 
     // Parse responses
     const sessionName = nameResponse.response_body?.session_name || 'Unknown';

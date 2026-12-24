@@ -150,7 +150,11 @@ export class FakeProTools extends PTSLClient {
     }
   }
 
+  private openings = 0;
+  getOpening(): string { return String(this.openings); }
+
   private async run(command: string, b: any): Promise<any> {
+    if (['CloseSession', 'OpenSession', 'CreateSession'].includes(command)) this.openings++;
     if (!this.open && !['GetSessionName', 'OpenSession', 'CreateSession'].includes(command)) throw new Error('No session is open');
     const samples = (v: string) => { assert.match(String(v), /^\d+$/); return Number(v); };
     switch (command) {

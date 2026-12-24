@@ -18,3 +18,7 @@ a rename is usually deliberate.
 
 `GetTrackMainOutputAssignments` returns one flat list for all the ids it is
 given, so outputs need one request per track.
+
+Pro Tools gives signal paths new ids every time a session is opened. Outputs are
+therefore only restored while the session and its connection have stayed open
+since the snapshot; otherwise they are left alone and that is reported.

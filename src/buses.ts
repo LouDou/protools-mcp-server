@@ -14,6 +14,8 @@ export interface Bus {
   id: string;
   name: string;
   format: string;
+  /** The opening of the session in which the id holds; see PTSLClient.getOpening. */
+  opening: string;
 }
 
 type BusFile = Record<string, Bus[]>;
@@ -35,7 +37,7 @@ export async function sourceNames(client: PTSLClient, type: string): Promise<str
 export async function findRememberedBus(client: PTSLClient, name: string): Promise<Bus | undefined> {
   const session = await requireSession(client);
   // Not checked against the source list: a new bus is inactive, and may not be listed until it is used.
-  return load()[sessionKey(session.path)]?.find((b) => b.name === name);
+  return load()[sessionKey(session.path)]?.find((b) => b.name === name && b.opening === client.getOpening());
 }
 
 export async function rememberedBus(client: PTSLClient, name: string): Promise<Bus> {
@@ -43,7 +45,7 @@ export async function rememberedBus(client: PTSLClient, name: string): Promise<B
   if (bus) return bus;
   const exists = (await sourceNames(client, 'EMSType_Bus')).includes(name);
   throw new Error(exists
-    ? `Bus "${name}" exists, but PTSL gives no id for a bus this server did not create. Use like_track with a track that is already routed to it.`
+    ? `Bus "${name}" exists, but PTSL gives no id for a bus unless this server created it since the session was opened. Use like_track with a track that is already routed to it.`
     : `There is no bus named "${name}". Create it with create_bus.`);
 }
 
@@ -63,12 +65,12 @@ export async function createBus(client: PTSLClient, name: string, format: string
     if (!/not yet implemented/i.test(errorText(error))) throw error;
     throw new Error(
       `This version of Pro Tools cannot create buses over PTSL (2025.10 and 2026.4 refuse). Make "${name}" in I/O Setup, ` +
-      'route one track to it and use like_track, or use a routing folder, which makes its own bus.'
+      'route one track to it there, and use like_track for the others.'
     );
   }
   const info = response.response_body?.signalpath_info;
   if (!info?.id) throw new Error(`Pro Tools did not return an id for bus "${name}".`);
-  const bus: Bus = { id: info.id, name: info.name || name, format };
+  const bus: Bus = { id: info.id, name: info.name || name, format, opening: client.getOpening() };
 
   const buses = load();
   const key = sessionKey(session.path);

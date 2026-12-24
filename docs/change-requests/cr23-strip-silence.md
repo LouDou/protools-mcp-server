@@ -1,6 +1,6 @@
 # CR23 — Strip silence
 
-**Status:** Implemented in `7066b98`. Verified live on 2026.4, except undoing after an edit group interferes.
+**Status:** Implemented in `7066b98`. Verified live on 2026.4, including the undo after a cut goes wrong; how an edit group behaves is open.
 
 **Severity: medium.** PTSL has no Strip Silence command. It can be composed:
 find the silence in each clip's source file, then `Clear` those ranges.

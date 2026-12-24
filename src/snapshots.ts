@@ -31,6 +31,8 @@ export interface Snapshot {
   created: string;
   session_name: string;
   session_path: string;
+  /** The opening of the session in which the output ids hold; see PTSLClient.getOpening. */
+  opening?: string;
   tracks: TrackState[];
 }
 
@@ -81,7 +83,7 @@ export async function takeSnapshot(client: PTSLClient, label: string, withOutput
     tracks.push(state);
   }
   const snapshot: Snapshot = {
-    label, created: new Date().toISOString(), session_name: session.name, session_path: session.path, tracks,
+    label, created: new Date().toISOString(), session_name: session.name, session_path: session.path, opening: client.getOpening(), tracks,
   };
   fs.mkdirSync(snapshotDir(), { recursive: true });
   fs.writeFileSync(file, JSON.stringify(snapshot, null, 2));
@@ -207,6 +209,14 @@ export async function restoreSnapshot(
       problems.push(`${description}: ${errorText(error)}`);
     }
   };
+
+  if (fields.includes('output') && snapshot.tracks.some((t) => t.output) && snapshot.opening !== client.getOpening()) {
+    fields = fields.filter((f) => f !== 'output');
+    problems.push(
+      'Main outputs were left alone: Pro Tools gives them new ids each time a session is opened, and the session or its connection may have been closed since the snapshot. ' +
+      'To put one back, use route_track_output with like_track.'
+    );
+  }
 
   for (const { now, saved } of pairs) {
     if (fields.includes('height') && saved.height && now.height !== saved.height) {

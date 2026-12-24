@@ -22,7 +22,7 @@ export const snapshotTools = [
     name: 'restore_tracks',
     description:
       'Put tracks back to a saved snapshot, changing only what differs. Without a label, lists the snapshots. ' +
-      'Restores everything but names unless `fields` says otherwise. solo_safe requires `track_state`; output and name require `track_structure`.',
+      'Restores everything but names unless `fields` says otherwise. Outputs can only be restored while the session has stayed open since the snapshot. solo_safe requires `track_state`; output and name require `track_structure`.',
     inputSchema: {
       type: 'object',
       properties: {

@@ -1,5 +1,6 @@
 import * as grpc from '@grpc/grpc-js';
 import * as protoLoader from '@grpc/proto-loader';
+import { randomUUID } from 'crypto';
 import * as os from 'os';
 import * as path from 'path';
 import {
@@ -110,6 +111,7 @@ export class PTSLClient {
   // blocked until the caller re-verifies the session identity (see sendRequest).
   private sessionUnverified: boolean = false;
   private lastKnownSessionName: string = '';
+  private opening: string = randomUUID();
   // A batch job created through this client. While it runs, Pro Tools postpones
   // every command that does not carry its id, which looks exactly like a hang.
   private batchJob: BatchJobState | null = null;
@@ -286,7 +288,7 @@ export class PTSLClient {
         // connection may be pointing at a different open document.
         console.error('⚠️  Connection to Pro Tools dropped — session cleared; writes require re-verification.');
         this.sessionId = '';
-        this.sessionUnverified = true;
+        this.distrustSession();
         this.batchJob = null;
       }
       this.lastConnectivityState = state;
@@ -374,6 +376,7 @@ export class PTSLClient {
 
     try {
       const response = await this.rawSend(commandId, requestBody, skipSessionId);
+      if (['CloseSession', 'OpenSession', 'CreateSession'].includes(this.commandName(commandId))) this.opening = randomUUID();
       this.recordSessionIdentity(commandId, response);
       return response;
     } catch (error) {
@@ -388,7 +391,7 @@ export class PTSLClient {
         // instead of reusing a now-dead session, and require re-verification
         // before writes once it comes back.
         this.sessionId = '';
-        this.sessionUnverified = true;
+        this.distrustSession();
         this.batchJob = null;
         throw error;
       }
@@ -397,7 +400,7 @@ export class PTSLClient {
         // Pro Tools is reachable but rejected our session id — typically because
         // it was restarted and our id belongs to the previous instance.
         this.sessionId = '';
-        this.sessionUnverified = true;
+        this.distrustSession();
         this.batchJob = null;
         if (isReadOnlyCommand(this.commandName(commandId))) {
           await this.ensureReady();
@@ -434,10 +437,33 @@ export class PTSLClient {
     if (commandId === CommandId.GetSessionName) {
       const name = response?.response_body?.session_name;
       if (typeof name === 'string') {
+        // Another session than before is only accepted by confirmSession: tools
+        // ask for the name as part of their work, without anyone looking at it.
+        if (this.sessionUnverified && this.lastKnownSessionName && name !== this.lastKnownSessionName) return;
         this.lastKnownSessionName = name;
         this.sessionUnverified = false;
       }
     }
+  }
+
+  /** Accept the open session as the intended one, whatever was open before. */
+  confirmSession(name: string): void {
+    this.lastKnownSessionName = name;
+    this.sessionUnverified = false;
+  }
+
+  /** The session may have been closed or changed: block writes until it is verified. */
+  private distrustSession(): void {
+    this.sessionUnverified = true;
+    this.opening = randomUUID();
+  }
+
+  /**
+   * Identifies one opening of the session. Pro Tools gives signal paths new ids
+   * each time a session is opened, so an id is only good within one opening.
+   */
+  getOpening(): string {
+    return this.opening;
   }
 
   /**

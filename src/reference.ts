@@ -64,7 +64,7 @@ Use the \`ptsl_command\` tool with these command names. This is a curated select
 - **SelectTracksByName**: Select tracks by name. Pass \`selection_mode: "SMode_Replace"\` explicitly when the selection must be exactly these tracks.
 
 ### Routing / Signal Paths
-- **CreateSignalPath**: Create a bus or renderer signal path. ⚠️ Pro Tools 2025.10 and 2026.4 answer \`SPType_Bus\` with "not yet implemented". Create busses in I/O Setup, or use a routing folder, which makes its own.
+- **CreateSignalPath**: Create a bus or renderer signal path. ⚠️ Pro Tools 2025.10 and 2026.4 answer \`SPType_Bus\` with "not yet implemented". Create busses in I/O Setup.
 - **DeleteSignalPaths**: Delete signal paths
 - **SetTrackMainOutputAssignments**: Assign track output(s) to signal path(s) (multi-output supported)
 - **ClearTrackMainOutputAssignments**: Clear a track's output assignment
@@ -460,7 +460,7 @@ Or pass \`"track_ids": [...]\` instead.
   "signalpath_ids": ["{0000-...}"]
 }
 \`\`\`
-Pass either \`track_names\` or \`track_ids\`. \`signalpath_ids\` come from CreateSignalPath responses (or GetTrackMainOutputAssignments on an existing track).
+Pass either \`track_names\` or \`track_ids\`. \`signalpath_ids\` come from CreateSignalPath responses (or GetTrackMainOutputAssignments on an existing track). ⚠️ The ids change every time a session is opened: never keep one across a reopen.
 
 ### SetTrackColor request body
 \`\`\`json
@@ -518,7 +518,7 @@ Limits:
 - The folder is addressed **by name**, so a folder whose name is shared with another track cannot be targeted.
 - There is **no command to move an existing track into a folder** (\`parent_folder_id\`/\`parent_folder_name\` are read-only).
 - Selecting tracks and then creating a folder does **not** sweep the selection in, for either folder type.
-- Routing folders (\`TType_RoutingFolder\`) auto-create their summing bus once they have members.
+- Routing folders (\`TType_RoutingFolder\`) auto-create their summing bus once they have members, but a track created inside one over PTSL keeps the main output.
 
 ### Memory location time formats
 \`start_time\` accepts samples (\`"48000"\`), bars/beats, or timecode (\`"00:00:08:00"\`). Set \`reference\` explicitly (\`MLReference_Absolute\` for samples): positions are reported back in the marker's reference, so a \`MLReference_BarBeat\` marker comes back in bar|beat.

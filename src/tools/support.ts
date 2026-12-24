@@ -97,7 +97,10 @@ export async function waitForSession(
   for (let attempt = 0; attempt < attempts; attempt++) {
     // Queries can fail while a session is loading.
     const session = await openSession(client).catch(() => null);
-    if (session && wanted(session)) return session;
+    if (session && wanted(session)) {
+      client.confirmSession(session.name);
+      return session;
+    }
     await sleep(500);
   }
   return null;
