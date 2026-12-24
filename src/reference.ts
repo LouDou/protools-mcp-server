@@ -539,6 +539,7 @@ PREFER these typed track tools over raw \`ptsl_command\` — their input schemas
 - \`set_track_color\` — pass \`color_index\` (1-based, verbatim) OR \`color\` (curated name like "red"/"purple", or a hex). Named colors resolve to fixed, consistent palette indices.
 - \`get_color_palette\` — returns parsed entries with the ready-to-use \`color_index\`, RGB, and a hue label.
 - \`set_track_height\`, \`delete_tracks\`, \`route_track_output\` (get/assign/clear main output; assign by \`bus_name\`, \`like_track\` or ids).
+- \`set_up_boxed_groups\` / \`check_boxed_groups\` — mix groups (folder, sum aux, parallel aux, tracks) on free buses, with a checklist for the user: PTSL cannot move tracks, set inputs, add sends or rename buses.
 - \`create_bus\` — CreateSignalPath, remembering the id. Pro Tools 2025.10 and 2026.4 refuse it.
 - \`find_buses\` — ids of existing mono and stereo buses, by routing a temporary track to each signal path. Routing by name does this by itself when it has to, so renamed buses need no announcement. PTSL never gives a bus's name and id together; for a bus in use, copy the output of a routed track with \`like_track\`.
 - \`bounce_versions\` — ExportMix for a list of mix, mute, solo and per-track versions, over one session or a queue. Mutes and solos are restored and each file is checked.

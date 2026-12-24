@@ -177,3 +177,20 @@ export function formatSeconds(seconds: number): string {
   const minutes = Math.floor(seconds / 60);
   return `${minutes}:${(seconds - minutes * 60).toFixed(3).padStart(6, '0')}`;
 }
+
+/** Create one track, inside a folder or before another track if given, and confirm where it landed. Its id goes into createdIds even if that fails. */
+export async function createTrackIn(
+  client: PTSLClient, createdIds: string[], name: string, type: string, format: string, folder: string, before = ''
+): Promise<{ id: string; name: string; parent: string }> {
+  const response = await sendStep(client, `Creating track "${name}"`, CommandId.CreateNewTracks, {
+    number_of_tracks: 1, track_name: name, track_type: type, track_format: format, track_timebase: 'TTimebase_Samples',
+    ...(folder ? { insertion_point_position: 'TIPoint_Last', insertion_point_track_name: folder } : {}),
+    ...(before ? { insertion_point_position: 'TIPoint_Before', insertion_point_track_name: before } : {}),
+  });
+  const id: string = response.response_body?.created_track_ids?.[0];
+  const created = (await listTracks(client)).find((t) => (id ? t.id === id : t.name === (response.response_body?.created_track_names?.[0] ?? name)));
+  if (!created) throw new Error(`track "${name}" is not in the session after creating it`);
+  createdIds.push(created.id);
+  if (folder && created.parent_folder_name !== folder) throw new Error(`track "${created.name}" was created, but not inside "${folder}"`);
+  return { id: created.id, name: created.name, parent: created.parent_folder_name || '' };
+}

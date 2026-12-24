@@ -213,7 +213,7 @@ export class FakeProTools extends PTSLClient {
         track.name = b.new_name; return {};
       }
       case 'CreateNewTracks': {
-        const track = this.add(b.track_name, { type: b.track_type, format: b.track_format, ...(this.paths.size ? { output: ['0x301'] } : {}), parent: b.insertion_point_track_name ?? '' });
+        const track = this.add(b.track_name, { type: b.track_type, format: b.track_format, ...(this.paths.size ? { output: ['0x301'] } : {}), parent: /First|Last/.test(b.insertion_point_position ?? '') ? b.insertion_point_track_name : this.tracks.find((t) => t.name === b.insertion_point_track_name)?.parent ?? '' });
         return { created_track_names: [track.name], created_track_ids: [track.id] };
       }
       case 'Import': {

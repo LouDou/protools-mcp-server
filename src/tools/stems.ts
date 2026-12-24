@@ -9,7 +9,7 @@ import { CommandId, PermissionGroup } from '../grpc/commands.js';
 import { InstrumentRule, loadRules, matchRule } from '../rules.js';
 import { TRACK_SETTINGS_SCHEMA, TrackSettings, applySettings, checkSettings, describeSettings } from '../trackSettings.js';
 import { AUDIO_FILE, expandAudioPaths } from './audiofiles.js';
-import {
+import { createTrackIn,
   ToolResult, closeWithoutSaving, errorText, failure, isFolderTrack, isInside, listTracks, openSession, openSessionAt, realPath, requirePermissions, requireSession, samePath,
   sendStep, sessionSampleRate, success, toSamples, waitForSession,
 } from './support.js';
@@ -267,22 +267,6 @@ async function planImport(client: PTSLClient, args: any): Promise<ImportPlan> {
     if (existing.filter((t) => t.name === like).length !== 1) throw new Error(`like_track "${like}" does not name one existing track.`);
   }
   return { stems, newFolders, newBuses, sampleRate, position: args.position ? await toSamples(client, args.position) : 0 };
-}
-
-/** Create one track, inside a folder if given, and confirm where it landed. Its id goes into createdIds even if that fails. */
-async function createTrackIn(
-  client: PTSLClient, createdIds: string[], name: string, type: string, format: string, folder: string
-): Promise<{ id: string; name: string; parent: string }> {
-  const response = await sendStep(client, `Creating track "${name}"`, CommandId.CreateNewTracks, {
-    number_of_tracks: 1, track_name: name, track_type: type, track_format: format, track_timebase: 'TTimebase_Samples',
-    ...(folder ? { insertion_point_position: 'TIPoint_Last', insertion_point_track_name: folder } : {}),
-  });
-  const id: string = response.response_body?.created_track_ids?.[0];
-  const created = (await listTracks(client)).find((t) => (id ? t.id === id : t.name === (response.response_body?.created_track_names?.[0] ?? name)));
-  if (!created) throw new Error(`track "${name}" is not in the session after creating it`);
-  createdIds.push(created.id);
-  if (folder && created.parent_folder_name !== folder) throw new Error(`track "${created.name}" was created, but not inside "${folder}"`);
-  return { id: created.id, name: created.name, parent: created.parent_folder_name || '' };
 }
 
 async function importStems(client: PTSLClient, args: any): Promise<ToolResult> {

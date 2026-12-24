@@ -40,3 +40,4 @@ what has been verified against a running Pro Tools.
 | [CR26](cr26-import-session-tracks.md) | Import tracks from another session | Implemented in `d6e92ae` |
 | [CR27](cr27-organize-tracks.md) | Name, colour and route existing tracks in one call | Implemented in `c990980` |
 | [CR28](cr28-outside-ptsl.md) | What stays out of reach without driving the GUI | Recorded |
+| [CR29](cr29-boxed-groups.md) | Set up mix groups from a tracking session | Implemented |

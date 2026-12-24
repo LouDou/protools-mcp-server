@@ -13,6 +13,7 @@ import { snapshotTools, handleSnapshotTool } from './snapshot.js';
 import { stemTools, handleStemTool } from './stems.js';
 import { organizeTools, handleOrganizeTool } from './organize.js';
 import { stripTools, handleStripTool } from './strip.js';
+import { boxedGroupTools, handleBoxedGroupTool } from './boxedGroups.js';
 import { routingTools, handleRoutingTool } from './routing.js';
 import { audioFileTools, handleAudioFileTool } from './audiofiles.js';
 import { rawTools, handleRawTool } from './raw.js';
@@ -37,6 +38,7 @@ export const allTools = [
   ...organizeTools,
   ...stripTools,
   ...routingTools,
+  ...boxedGroupTools,
   ...audioFileTools,
   ...rawTools,
   ...diagnosticTools,
@@ -166,6 +168,10 @@ async function routeToolCall(
 
   if (routingTools.some((t) => t.name === toolName)) {
     return await handleRoutingTool(toolName, args, client);
+  }
+
+  if (boxedGroupTools.some((t) => t.name === toolName)) {
+    return await handleBoxedGroupTool(toolName, args, client);
   }
 
   if (audioFileTools.some((t) => t.name === toolName)) {

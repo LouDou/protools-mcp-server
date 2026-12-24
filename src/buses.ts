@@ -27,7 +27,7 @@ export interface Bus {
 type BusFile = Record<string, Bus[]>;
 
 const busFile = () => path.join(getConfigDir(), 'buses.json');
-const sessionKey = (sessionPath: string) => sessionPath.replace(/[\\/]+/g, '/').toLowerCase();
+export const sessionKey = (sessionPath: string) => sessionPath.replace(/[\\/]+/g, '/').toLowerCase();
 
 function load(): BusFile {
   return fs.existsSync(busFile()) ? JSON.parse(fs.readFileSync(busFile(), 'utf8')) : {};
@@ -299,15 +299,17 @@ export async function findBuses(client: PTSLClient, wanted: string[]): Promise<B
     const masters: Record<string, string> = {};
     for (const { names, ids } of complete) {
       if (!asked(names)) continue;
-      const format = { 1: 'Mono', 3: 'Stereo' }[ids.length];
+      // The bus of a routing folder can have one id with a name, and be stereo.
+      const formats = { 1: ['Mono', 'Stereo'], 3: ['Stereo'] }[ids.length] ?? [];
+      let format = '';
       const ambiguous = complete.some((g) => g.ids !== ids && g.names.some((n) => names.includes(n)));
       let whole = 0;
-      if (format && !ambiguous && confirmed.has(hex(ids[0]))) {
-        masters[format] ??= await create('TType_Master', `TFormat_${format}`);
-        for (const id of ids) {
+      for (const width of !ambiguous && confirmed.has(hex(ids[0])) ? formats : []) {
+        masters[width] ??= await create('TType_Master', `TFormat_${width}`);
+        for (const id of whole ? [] : ids) {
           try {
-            await assign(masters[format], hex(id));
-            whole = id;
+            await assign(masters[width], hex(id));
+            [whole, format] = [id, width];
             break;
           } catch {
             // A master fader refuses a path of another width.

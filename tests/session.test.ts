@@ -680,3 +680,63 @@ test('timeline tools show edits made in Pro Tools since the last call', async ()
   const failed = await pt.call('get_timeline_clips');
   assert.ok(failed.isError && !/comp/.test(failed.text), 'nothing old is shown when Pro Tools cannot be read');
 });
+
+/** A tracking session with the main output and enough default buses for two groups. */
+function trackingSession(buses = 6): FakeProTools {
+  const pt = new FakeProTools();
+  pt.openFake(path.join(home, `Tracking ${Math.random()}`, 'Tracking.ptx'));
+  pt.buses = [];
+  pt.paths.set('0x301', { names: [], master: 'TFormat_Stereo' });
+  for (let b = 0; b < buses; b++) {
+    const names = [`Bus ${b * 2 + 1}-${b * 2 + 2}`, `Bus ${b * 2 + 1}`, `Bus ${b * 2 + 2}`];
+    for (let i = 0; i < 3; i++) pt.paths.set(`0x${(0x304 + b * 3 + i).toString(16)}`, { names, master: i ? 'TFormat_Mono' : 'TFormat_Stereo' });
+  }
+  for (const name of ['Kick', 'Snare', 'Vox']) pt.add(name, { format: 'TFormat_Mono', output: ['0x301'] });
+  return pt;
+}
+
+test('boxed groups are planned, built on free buses, and checked', async () => {
+  const pt = trackingSession();
+  const groups = [{ name: 'Drums', tracks: ['Kick', 'Snare'], color: 'red' }, { name: 'Vocals', tracks: ['Vox'], parallel: false }];
+  const before = pt.state();
+  const plan = await pt.call('set_up_boxed_groups', { groups });
+  assert.match(plan.text, /Uses 5 stereo buses/);
+  assert.equal(pt.state(), before);
+
+  const r = await pt.call('set_up_boxed_groups', { groups, dry_run: false });
+  assert.equal(r.isError, false, r.text);
+  const track = (name: string) => pt.tracks.find((t) => t.name === name)!;
+  assert.deepEqual(['ΣDrums', 'Para_Drums', 'ΣVocals'].map((n) => track(n).parent), ['[]Drums', '[]Drums', '[]Vocals']);
+  const out = (...names: string[]) => names.map((n) => track(n).output[0]);
+  assert.deepEqual(out('[]Drums', 'ΣDrums', 'Para_Drums', 'Kick', 'Snare'), ['0x301', '0x304', '0x304', '0x307', '0x307']);
+  assert.deepEqual(out('[]Vocals', 'ΣVocals', 'Vox'), ['0x301', '0x30d', '0x310']);
+  assert.equal(track('ΣDrums').color, track('Kick').color);
+  assert.match(r.text, /"\[\]Drums" → Bus 1-2; "ΣDrums" → Bus 3-4; "Para_Drums" → Bus 5-6/);
+  assert.match(r.text, /Bus 5-6 → Para_Drums/);
+  assert.deepEqual(pt.selected, ['Kick', 'Snare']);
+
+  assert.match((await pt.call('check_boxed_groups', { name: 'Drums' })).text, /Not in "\[\]Drums" yet: "Kick", "Snare"/);
+  // The user drags the tracks in, renames one of them, and renames the buses.
+  for (const name of ['Kick', 'Snare']) track(name).parent = '[]Drums';
+  track('Kick').name = 'BD In';
+  renamePaths(pt, { 'Bus 1-2': ['[]Drums'], 'Bus 3-4': ['ΣDrums'] });
+  const checked = (await pt.call('check_boxed_groups', { name: 'Drums' })).text;
+  assert.match(checked, /All tracks are in[\s\S]*outputs agree/);
+  assert.ok(!/Drag|Bus 1-2 →|Bus 3-4 →/.test(checked) && /Bus 5-6 → Para_Drums/.test(checked), checked);
+});
+
+test('a later boxed group does not take a bus that only a send uses, and too few buses change nothing', async () => {
+  const pt = trackingSession(5);
+  assert.equal((await pt.call('set_up_boxed_groups', { groups: [{ name: 'Drums', tracks: ['Kick', 'Snare'] }], dry_run: false })).isError, false);
+  const before = pt.state();
+  const r = await pt.call('set_up_boxed_groups', { groups: [{ name: 'Vocals', tracks: ['Vox'] }], dry_run: false });
+  assert.match(r.text, /3 free stereo buses are needed, and 2 were found/);
+  assert.equal(pt.state(), before);
+  assert.match((await pt.call('set_up_boxed_groups', { groups: [{ name: 'Drums', tracks: ['Vox'] }] })).text, /already exists/);
+});
+
+test('an unused folder bus with a single id is found as stereo', async () => {
+  const pt = trackingSession(1);
+  pt.paths.set('0x320', { names: ['Old Folder'], master: 'TFormat_Stereo' });
+  assert.match((await pt.call('find_buses')).text, /Old Folder \(stereo, id 0x320\)/);
+});
