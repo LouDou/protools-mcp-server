@@ -64,7 +64,7 @@ Use the \`ptsl_command\` tool with these command names. This is a curated select
 - **SelectTracksByName**: Select tracks by name. Pass \`selection_mode: "SMode_Replace"\` explicitly when the selection must be exactly these tracks.
 
 ### Routing / Signal Paths
-- **CreateSignalPath**: Create a bus or renderer signal path. ⚠️ Pro Tools 2025.10 answers \`SPType_Bus\` with "not yet implemented"; whether 2026.4 accepts it is not verified. Where it is refused, create busses in I/O Setup, or use a routing folder, which makes its own.
+- **CreateSignalPath**: Create a bus or renderer signal path. ⚠️ Pro Tools 2025.10 and 2026.4 answer \`SPType_Bus\` with "not yet implemented". Create busses in I/O Setup, or use a routing folder, which makes its own.
 - **DeleteSignalPaths**: Delete signal paths
 - **SetTrackMainOutputAssignments**: Assign track output(s) to signal path(s) (multi-output supported)
 - **ClearTrackMainOutputAssignments**: Clear a track's output assignment
@@ -76,7 +76,7 @@ The following have no PTSL command and must be done by hand in PT:
 - **Sends** (pre/post-fader sends on tracks)
 - **Mix/Edit Groups**
 - **Plugin inserts** (loading Xpand!2, EQ, reverb, etc.)
-- **Bus creation** on versions that refuse \`SPType_Bus\` (2025.10 does)
+- **Bus creation** on versions that refuse \`SPType_Bus\` (2025.10 and 2026.4 do)
 
 ### Track Properties
 - **SetTrackMuteState**: Mute/unmute tracks
@@ -191,6 +191,7 @@ Clip colours:
 Clip locks:
 - **Locks can only be set when a clip is spotted**: SpotClipsByID \`clip_instance_attributes.locked_states\` (\`CILState_TimeLocked\`, \`CILState_EditLocked\`). There is no command to lock or unlock a clip already on a track, and none that reads a clip's lock state.
 - Spotting over a time-locked clip trims it. Spotting over an edit-locked clip also trims it, with the warning "This command will affect one or more locked clips" and status \`Completed\`.
+- ⚠️ **Clear cuts through an edit-locked clip**, with status \`Completed\` and no warning. A lock does not protect a clip from PTSL edits.
 - ⚠️ **CreateFadesBasedOnPreset over an edit-locked clip returns \`Completed\` and makes no fade.** Only reading the session back shows it is missing: fades appear in ExportSessionInfoAsText track listings as \`(fade in)\`, \`(fade out)\` and \`(cross fade)\` rows. \`create_fade\` compares the listing before and after and reports this.
 
 ### Export
@@ -385,6 +386,7 @@ A wrong enum name fails with a bare "is invalid" that does not say which enum wa
 ### Probing pitfalls
 - **Unknown JSON fields are silently ignored.** A command given a field that does not exist still returns \`Completed\`, so success is never evidence that a field was understood. Verify optional fields by their effect. \`ptsl_command\` warns about fields that are not in the proto.
 - **File existence is checked before file format.** \`Import\` of a path that does not exist fails with "The system cannot find the file specified" whatever the extension, so probing which formats are accepted needs real files.
+- **Importing a session needs every \`session_data\` field**, including \`audio_handle_size\` (0), \`track_data_preset_path\` (""), \`timecode_mapping_start_time\` and \`adjust_session_start_time_to_match_source\`. Without them \`IType_Session\` fails with only the name of the missing field, or "unknown error". Imported tracks keep their ids from the source session unless those are taken.
 - **MIDI import goes in as audio, and opens a dialog.** \`Import\` has no MIDI type. A \`.mid\` as \`IType_Session\` makes Pro Tools assert (\`PtSess_XChg.cpp\`). As \`IType_Audio\` (\`MDestination_NewTrack\`, \`MLocation_Spot\`) Pro Tools recognises the file and opens **MIDI Import Options**, and the call blocks until the dialog is answered. \`ptsl_command\` refuses \`.mid\`/\`.midi\` paths; the \`import_midi\` tool sends the import and answers the dialog with a posted Return (Windows). Return accepts the options as last set, so check what arrived: on 2026.4 a format 1 file came in as one stereo instrument track per MIDI track, named from its track names, timing kept.
 
 ### Batch jobs
@@ -411,7 +413,7 @@ After several thousand PTSL calls, commands can start failing with messages cont
 - \`TTimebase_None\`
 
 ### SignalPathType (\`signalpath_type\`)
-- \`SPType_Bus\` — internal bus. ⚠️ Refused by PT 2025.10, and not verified on 2026.4: "Creating signal paths of type 'SPType_Bus' is not yet implemented." Create busses manually in I/O Setup.
+- \`SPType_Bus\` — internal bus. ⚠️ Refused by PT 2025.10 and 2026.4: "Creating signal paths of type 'SPType_Bus' is not yet implemented." Create busses manually in I/O Setup.
 - \`SPType_RendererBed\`, \`SPType_RendererObject\` — Atmos renderer paths
 - \`SPType_Input\`, \`SPType_Output\` — read-only, returned by queries
 

@@ -62,7 +62,7 @@ export async function createBus(client: PTSLClient, name: string, format: string
   } catch (error) {
     if (!/not yet implemented/i.test(errorText(error))) throw error;
     throw new Error(
-      `This version of Pro Tools cannot create buses over PTSL (2025.10 is known to refuse). Make "${name}" in I/O Setup, ` +
+      `This version of Pro Tools cannot create buses over PTSL (2025.10 and 2026.4 refuse). Make "${name}" in I/O Setup, ` +
       'route one track to it and use like_track, or use a routing folder, which makes its own bus.'
     );
   }

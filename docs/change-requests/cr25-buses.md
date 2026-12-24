@@ -1,13 +1,12 @@
 # CR25 — Create buses, and route to them by name
 
-**Status:** Implemented in `f21be80`. Tested against a simulated Pro Tools, not live.
+**Status:** Implemented in `f21be80`. Pro Tools 2026.4 refuses to create the bus; routing by `like_track` is tested against a simulated Pro Tools only.
 
 **Severity: medium.** `route_track_output` takes signal path ids, which are hard
 to come by.
 
-**Pro Tools 2025.10 refuses to create a bus:** `CreateSignalPath` with
-`SPType_Bus` answers "not yet implemented". Whether 2026.4 accepts it is not
-verified.
+**Pro Tools 2025.10 and 2026.4 refuse to create a bus:** `CreateSignalPath` with
+`SPType_Bus` answers "not yet implemented".
 
 **What PTSL offers:**
 

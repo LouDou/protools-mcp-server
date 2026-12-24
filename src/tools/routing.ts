@@ -7,7 +7,7 @@ export const routingTools = [
     name: 'create_bus',
     description:
       'Create a bus and remember its id, so route_track_output and import_stems can send tracks to it by name. ' +
-      'Refuses a name that is already in use. Pro Tools 2025.10 does not support this; the error then says what to do instead. Requires `track_structure`.',
+      'Refuses a name that is already in use. Pro Tools 2025.10 and 2026.4 do not support this; the error then says what to do instead. Requires `track_structure`.',
     inputSchema: {
       type: 'object',
       properties: {

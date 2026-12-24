@@ -13,6 +13,9 @@
 - **`CreateFadesBasedOnPreset` over an edit-locked clip returns `Completed`
   and makes no fade.** Only reading the session back shows it is missing.
 
+- **`Clear` cuts through an edit-locked clip**, with status `Completed` and no
+  warning. A lock does not protect a clip from PTSL edits.
+
 **Suggested change:** document that locks can only be set at spot time; and in
 any fade tool, check for edit-locked clips in the selection and report them
 rather than returning success.

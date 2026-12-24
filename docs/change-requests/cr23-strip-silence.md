@@ -1,6 +1,6 @@
 # CR23 — Strip silence
 
-**Status:** Implemented in `7066b98`. Tested against a simulated Pro Tools, not live.
+**Status:** Implemented in `7066b98`. Verified live on 2026.4, except undoing after an edit group interferes.
 
 **Severity: medium.** PTSL has no Strip Silence command. It can be composed:
 find the silence in each clip's source file, then `Clear` those ranges.
@@ -19,9 +19,8 @@ into it come from `GetClipList` and `GetFileLocation`.
 - the timeline is read back after the first range, after every 20, and at the
   end. If a range is not empty, or anything else moved (an edit group does
   this), the cuts since the last good check are undone and the run stops.
-  Undo is only sent while the timeline differs: a `Clear` that had no effect, as
-  over a locked clip ([CR15](cr15-clip-locks.md)), leaves no undo step, and
-  undoing it would take back an earlier edit;
+  Undo is only sent while the timeline differs: a `Clear` that had no effect
+  leaves no undo step, and undoing it would take back an earlier edit;
 - if a step fails between checks, the timeline is read before anything is
   reported, and only cuts seen on it are counted;
 - a stereo clip is only cut where both channels are silent.
@@ -29,6 +28,9 @@ into it come from `GetClipList` and `GetFileLocation`.
 **Skipped and reported:** clip groups, clips whose length differs from their
 source (faded or varisped), files that are missing or not WAV or AIFF,
 files at another sample rate, and clips that are silent throughout.
+
+**Locked clips are cut like any other.** PTSL does not show clip locks, and they do
+not stop `Clear` ([CR15](cr15-clip-locks.md)). The plan says so.
 
 **Elastic Audio is not detected.** Warping inside a clip leaves its ends in
 place, and PTSL has no field that shows it, so the silence in the file may not be

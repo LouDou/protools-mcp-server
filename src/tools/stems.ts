@@ -443,21 +443,25 @@ async function importSessionTracks(client: PTSLClient, args: any): Promise<ToolR
     replace: 'MPOptions_ImportReplaceExistingPlaylists', overlay: 'MPOptions_ImportOverlayNewOnExistingPlaylists', none: 'MPOptions_DoNotImport',
   };
   const before = new Set((await listTracks(client)).map((t) => t.id));
+  // Every field is sent, empty or not: Pro Tools fails with the bare name of a missing one, or "unknown error".
   await sendStep(client, 'Import', CommandId.Import, {
     session_path: source,
     import_type: 'IType_Session',
     session_data: {
       audio_options: media[args.media ?? 'copy'],
+      audio_handle_size: 0,
       video_options: 'VMOptions_LinkToSourceVideo',
       match_options: args.match_tracks ? 'MTOptions_MatchTracks' : 'MTOptions_ImportAsNewTrack',
       playlist_options: playlists[args.playlists ?? 'replace'],
       track_data_to_import: {
-        ...(args.track_data_preset_path ? { track_data_preset_path: args.track_data_preset_path } : {}),
+        track_data_preset_path: args.track_data_preset_path ?? '',
         clip_gain: args.clip_gain ?? true,
         clips_and_media: args.clips ?? true,
         volume_automation: args.volume_automation ?? true,
       },
       timecode_mapping_units: 'TCMOptions_MaintainAbsoluteTimeCodeValues',
+      timecode_mapping_start_time: '00:00:00:00',
+      adjust_session_start_time_to_match_source: false,
     },
   });
   const added = (await listTracks(client)).filter((t) => !before.has(t.id));

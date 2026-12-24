@@ -359,7 +359,7 @@ export class PTSLClient {
     // After an auto-reconnect the open document may have changed underneath us,
     // so block destructive operations until the caller re-verifies the session.
     // Read-only commands (including the session queries used to verify) proceed.
-    if (!skipSessionId && this.sessionUnverified && !isReadOnlyCommand(this.commandName(commandId))) {
+    if (!skipSessionId && this.sessionUnverified && !this.isReading(this.commandName(commandId), requestBody)) {
       const current = await this.peekSessionName();
       throw new Error(
         'Write blocked: the connection to Pro Tools was reset (it may have been restarted, '
@@ -642,19 +642,20 @@ export class PTSLClient {
   }
 
 
+  /** Whether a request changes nothing. Session info returned as a string is not written to disk. */
+  private isReading(commandName: string, requestBody: any): boolean {
+    return isReadOnlyCommand(commandName)
+      || (commandName === 'ExportSessionInfoAsText' && /String$/.test(String(requestBody?.output_type ?? '')));
+  }
+
   /**
    * Check if a command is allowed based on permission groups
    */
   private checkCommandPermission(commandId: number, requestBody: any = {}): void {
     const commandName = this.commandName(commandId);
 
-    // Read-only commands are always allowed
-    if (isReadOnlyCommand(commandName)) {
-      return;
-    }
-
-    // Returning session info as a string writes nothing to disk
-    if (commandName === 'ExportSessionInfoAsText' && /String$/.test(String(requestBody?.output_type ?? ''))) {
+    // Reading is always allowed
+    if (this.isReading(commandName, requestBody)) {
       return;
     }
 

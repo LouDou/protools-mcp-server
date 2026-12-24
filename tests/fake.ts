@@ -200,6 +200,15 @@ export class FakeProTools extends PTSLClient {
         const track = this.add(b.track_name, { type: b.track_type, format: b.track_format, parent: b.insertion_point_track_name ?? '' });
         return { created_track_names: [track.name], created_track_ids: [track.id] };
       }
+      case 'Import': {
+        // As Pro Tools 2026.4 does when a field is left out.
+        for (const field of ['audio_handle_size', 'timecode_mapping_start_time', 'adjust_session_start_time_to_match_source']) {
+          if (!(field in b.session_data)) throw new Error(field);
+        }
+        if (!('track_data_preset_path' in b.session_data.track_data_to_import)) throw new Error('unknown error');
+        for (const t of this.sessions.get(b.session_path)!) this.add(t.name, { ...t });
+        return {};
+      }
       case 'ImportAudioToClipList': return {
         failure_list: [],
         file_list: b.file_list.map((file: string) => {

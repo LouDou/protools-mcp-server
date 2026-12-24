@@ -1,6 +1,6 @@
 # CR24 — Clean up track names
 
-**Status:** Implemented in `3d14b21`. Tested against a simulated Pro Tools, not live.
+**Status:** Implemented in `3d14b21`. Verified live on 2026.4.
 
 **Severity: low.** Duplicating, comping and exporting leave endings on names:
 `Vox.dup1`, `Vox.01`, `Vox copy`, `Vox.wav`.

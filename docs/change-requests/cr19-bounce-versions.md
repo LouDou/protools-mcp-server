@@ -1,6 +1,6 @@
 # CR19 — Bounce a list of mix versions and stems, for one session or many
 
-**Status:** Implemented in `4692a4f`. Tested against a simulated Pro Tools, not live.
+**Status:** Implemented in `4692a4f`. Verified live on 2026.4.
 
 **Severity: high.** Instrumentals, TV mixes, a cappellas and stems are all one
 mix with something muted or soloed. PTSL has every piece (`ExportMix`,

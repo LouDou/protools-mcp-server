@@ -171,11 +171,17 @@ test('create_session saves and closes the open one only when allowed', async () 
   assert.equal(pt.open, open);
 });
 
-test('import_session_tracks sends a request the proto accepts', async () => {
+test('import_session_tracks brings in the tracks of another session', async () => {
   const pt = new FakeProTools();
-  const file = path.join(home, 'tpl.ptx');
-  fs.writeFileSync(file, '');
-  assert.match((await pt.call('import_session_tracks', { session_path: file })).text, /does not know Import/);
+  const source = path.join(home, 'Tpl', 'tpl.ptx');
+  const open = pt.open!;
+  pt.openFake(source);
+  pt.add('Vox', { mute: true });
+  pt.openFake(open);
+  const r = await pt.call('import_session_tracks', { session_path: source });
+  assert.equal(r.isError, false, r.text);
+  assert.match(r.text, /1 new tracks[\s\S]*"Vox"/);
+  assert.ok(pt.tracks[0].mute);
 });
 
 test('instruments are recognised', () => {

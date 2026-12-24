@@ -7,9 +7,8 @@ Everything was tested live against **Pro Tools 2026.4.0** with the 2026.04 SDK
 proto. CR1–CR5 came first; CR6 onward came from the full conversion (comps on
 playlists, fades, colours, markers, locks and long runs).
 
-CR19–CR28 cover whole session-preparation and delivery jobs. They are designed
-from the proto and the findings above, and are not verified against a running
-Pro Tools.
+CR19–CR28 cover whole session-preparation and delivery jobs. Each says
+what has been verified against a running Pro Tools.
 
 | CR | Title | Status |
 | --- | --- | --- |
@@ -31,13 +30,13 @@ Pro Tools.
 | [CR16](cr16-batch-jobs.md) | Batch jobs: what they cost, and how they get stuck | Implemented in `2528589` |
 | [CR17](cr17-group-clips-media-info.md) | Two commands worth exposing | Implemented in `2528589` |
 | [CR18](cr18-midi-import.md) | MIDI import works, behind a dialog | Implemented in `bc95bb8` |
-| [CR19](cr19-bounce-versions.md) | Bounce a list of mix versions and stems, for one session or many | Implemented in `4692a4f`, not verified live |
-| [CR20](cr20-track-snapshots.md) | Save and restore track state | Implemented in `7957cef`, not verified live |
-| [CR21](cr21-audio-file-analysis.md) | Analyse audio files without external programs | Implemented in `546a5f2`, not verified live |
-| [CR22](cr22-import-stems.md) | Build a session from a folder of stems | Implemented in `9a40841`, not verified live |
-| [CR23](cr23-strip-silence.md) | Strip silence | Implemented in `7066b98`, not verified live |
-| [CR24](cr24-clean-up-names.md) | Clean up track names | Implemented in `3d14b21`, not verified live |
-| [CR25](cr25-buses.md) | Create buses, and route to them by name | Implemented in `f21be80`, not verified live |
-| [CR26](cr26-import-session-tracks.md) | Import tracks from another session | Implemented in `d6e92ae`, not verified live |
-| [CR27](cr27-organize-tracks.md) | Name, colour and route existing tracks in one call | Implemented in `c990980`, not verified live |
+| [CR19](cr19-bounce-versions.md) | Bounce a list of mix versions and stems, for one session or many | Implemented in `4692a4f` |
+| [CR20](cr20-track-snapshots.md) | Save and restore track state | Implemented in `7957cef` |
+| [CR21](cr21-audio-file-analysis.md) | Analyse audio files without external programs | Implemented in `546a5f2` |
+| [CR22](cr22-import-stems.md) | Build a session from a folder of stems | Implemented in `9a40841` |
+| [CR23](cr23-strip-silence.md) | Strip silence | Implemented in `7066b98` |
+| [CR24](cr24-clean-up-names.md) | Clean up track names | Implemented in `3d14b21` |
+| [CR25](cr25-buses.md) | Create buses, and route to them by name | Implemented in `f21be80`, refused by Pro Tools |
+| [CR26](cr26-import-session-tracks.md) | Import tracks from another session | Implemented in `d6e92ae` |
+| [CR27](cr27-organize-tracks.md) | Name, colour and route existing tracks in one call | Implemented in `c990980` |
 | [CR28](cr28-outside-ptsl.md) | What stays out of reach without driving the GUI | Recorded |

@@ -16,7 +16,7 @@ export const stripTools = [
       'Silence is found in the source files, so clip gain and plug-ins do not affect it. Runs in Slip mode with automation left alone, both restored afterwards. ' +
       'The timeline is checked after the first cut, regularly after it, and at the end; if anything else moved, the cuts since the last good check are undone and the run stops. ' +
       'Clip groups, clips whose length differs from their source and clips that are silent throughout are skipped and reported. ' +
-      'PTSL does not show Elastic Audio: ask the user to render or commit warped tracks first, or sound may be cut. Each cut is one step of Pro Tools\' undo. Requires `clipboard`.',
+      'PTSL does not show Elastic Audio: ask the user to render or commit warped tracks first, or sound may be cut. Nor does it show clip locks, and locked clips are cut like any other. Each cut is one step of Pro Tools\' undo. Requires `clipboard`.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -39,7 +39,7 @@ const CHECK_EVERY = 20;
 
 const ELASTIC_AUDIO = 'Tracks using Elastic Audio must be rendered or committed first: PTSL does not show warping inside a clip, so the silence found in the file may not be silent on the track.';
 
-const NO_EFFECT = 'A locked clip does this. So does a track that is showing automation, which may then have lost some: look at Edit > Undo in Pro Tools.';
+const NO_EFFECT = 'A track that is showing automation can do this, and may then have lost some: look at Edit > Undo in Pro Tools.';
 
 interface Cut { track: string; start: number; end: number }
 
@@ -177,7 +177,7 @@ async function stripSilence(client: PTSLClient, args: any): Promise<ToolResult> 
     return success([
       '**Plan** (nothing has been changed)', '',
       `Below ${options.thresholdDb} dB for ${options.minSilence} s or more: ${cuts.length} ranges, ${formatSeconds(total / sampleRate)} in all.`,
-      ...cuts.map(describe), ...skippedLines, '', `Check first: ${ELASTIC_AUDIO}`, '', 'Run again with dry_run: false to clear them.',
+      ...cuts.map(describe), ...skippedLines, '', `Check first: ${ELASTIC_AUDIO}`, 'Locked clips are cut like any other: PTSL does not show locks, and they do not stop Clear.', '', 'Run again with dry_run: false to clear them.',
     ].join('\n'));
   }
 
@@ -218,7 +218,7 @@ async function stripSilence(client: PTSLClient, args: any): Promise<ToolResult> 
       await sendStep(client, 'Clear', CommandId.Clear);
       completed++;
       if (sent !== 1 && sent % CHECK_EVERY !== 0 && sent !== cuts.length) continue;
-      if (!(await holds(sent))) throw new Error('the timeline was not as expected (an edit group or a locked clip can do this)');
+      if (!(await holds(sent))) throw new Error('the timeline was not as expected (an edit group can do this)');
       checked = sent;
     }
   } catch (error) {
