@@ -8,6 +8,7 @@ import { editingTools, handleEditingTool } from './editing.js';
 import { markerTools, handleMarkerTool } from './markers.js';
 import { timelineTools, handleTimelineTool } from './timeline.js';
 import { analyzeTools, handleAnalyzeTool } from './analyze.js';
+import { audioFileTools, handleAudioFileTool } from './audiofiles.js';
 import { rawTools, handleRawTool } from './raw.js';
 import { diagnosticTools, handleDiagnosticTool } from './diagnostic.js';
 
@@ -24,6 +25,7 @@ export const allTools = [
   ...markerTools,
   ...timelineTools,
   ...analyzeTools,
+  ...audioFileTools,
   ...rawTools,
   ...diagnosticTools,
 ];
@@ -79,6 +81,10 @@ export async function handleToolCall(
   // Check analyze tools
   if (analyzeTools.find((t) => t.name === toolName)) {
     return await handleAnalyzeTool(toolName, args, client);
+  }
+
+  if (audioFileTools.some((t) => t.name === toolName)) {
+    return await handleAudioFileTool(toolName, args);
   }
 
   // Check raw tools

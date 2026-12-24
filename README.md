@@ -443,6 +443,7 @@ The MCP server provides 36 tools across multiple categories:
 - **select_marker** - Navigate to and select a marker
 
 ### Audio Analysis
+- **analyze_audio_files** - Level, fake stereo, tempo and key of WAV/AIFF files on disk (no external programs needed)
 - **analyze_audio** - Analyze audio regions with multiple analysis types:
   - Waveform visualization
   - Spectrogram (frequency analysis)
@@ -464,6 +465,9 @@ npm install
 
 # Build TypeScript
 npm run build
+
+# Run the tests against a simulated Pro Tools (Pro Tools is not needed)
+PTSL_PROTO_PATH=/path/to/PTSL.proto npm test
 
 # Test PTSL connection
 npm run test-cli -- /path/to/PTSL.proto
@@ -524,7 +528,7 @@ Pro Tools Application
 ### Known Issues & Limitations
 - ⚠️ MIDI clip timeline positions cannot be indexed (PTSL API limitation)
 - ⚠️ Some advanced Pro Tools features not yet exposed via PTSL
-- ⚠️ Audio analysis requires external dependencies (ffmpeg, aubio)
+- ⚠️ `analyze_audio` requires external dependencies (ffmpeg, aubio)
 - ⚠️ Raw audio delivery limited to 10 seconds due to MCP message size constraints
 
 ### Potential Future Enhancements
