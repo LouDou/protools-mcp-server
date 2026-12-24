@@ -1,5 +1,6 @@
 import { PTSLClient } from '../grpc/client.js';
 import { CommandId } from '../grpc/commands.js';
+import { toSamples } from './support.js';
 import { exec } from 'child_process';
 import { promisify } from 'util';
 import fs from 'fs';
@@ -7,6 +8,9 @@ import path from 'path';
 import os from 'os';
 
 const execAsync = promisify(exec);
+
+/** The command that finds a program on the path. */
+const WHICH = process.platform === 'win32' ? 'where' : 'which';
 
 /** Address a GetTrackList entry by id when it has one (ids survive renames), else by name. */
 function trackAddress(track: any): { track_ids: string[] } | { track_names: string[] } {
@@ -226,6 +230,9 @@ async function analyzeAudio(
         directory: tmpDir,
         import_after_bounce: 'TB_False',
       },
+      // Without these Pro Tools exports the whole session, whatever is selected.
+      start_time: { location: String(await toSamples(client, startTime)), time_type: 'TLType_Samples' },
+      end_time: { location: String(await toSamples(client, endTime)), time_type: 'TLType_Samples' },
     });
 
     if (exportResponse.header?.status !== 'Completed') {
@@ -283,7 +290,7 @@ async function analyzeAudio(
       // Generate visual analysis with ffmpeg
       // Step 6a: Check if ffmpeg is available
       try {
-        await execAsync('which ffmpeg');
+        await execAsync(`${WHICH} ffmpeg`);
       } catch {
         throw new Error(
           'ffmpeg not found. Please install ffmpeg to use visual analysis. ' +
@@ -435,7 +442,7 @@ async function analyzeAudio(
  */
 async function checkToolAvailable(toolName: string): Promise<boolean> {
   try {
-    await execAsync(`which ${toolName}`);
+    await execAsync(`${WHICH} ${toolName}`);
     return true;
   } catch {
     return false;
