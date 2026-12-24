@@ -1,6 +1,6 @@
 # CR21 — Analyse audio files without external programs
 
-**Status:** Open
+**Status:** Implemented in `546a5f2`. Tested against a simulated Pro Tools, not live.
 
 **Severity: medium.** `analyze_audio` needs ffmpeg and aubio, finds them with
 `which` (absent on Windows), and works on a bounce rather than on files that

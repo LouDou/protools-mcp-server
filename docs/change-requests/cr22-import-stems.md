@@ -1,6 +1,6 @@
 # CR22 — Build a session from a folder of stems
 
-**Status:** Open
+**Status:** Implemented in `9a40841`. Tested against a simulated Pro Tools, not live.
 
 **Severity: high.** `Import` puts files on new tracks at the end of the session,
 with no say over folder, colour or output.

@@ -1,6 +1,6 @@
 # CR23 — Strip silence
 
-**Status:** Open
+**Status:** Implemented in `7066b98`. Tested against a simulated Pro Tools, not live.
 
 **Severity: medium.** PTSL has no Strip Silence command. It can be composed:
 find the silence in each clip's source file, then `Clear` those ranges.

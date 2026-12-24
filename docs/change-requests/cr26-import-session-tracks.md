@@ -1,6 +1,6 @@
 # CR26 — Import tracks from another session
 
-**Status:** Open
+**Status:** Implemented in `d6e92ae`. Tested against a simulated Pro Tools, not live.
 
 **Severity: medium.** `Import` with `IType_Session` brings in the tracks of
 another session, such as a template. Through `ptsl_command` a caller has to know

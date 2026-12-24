@@ -386,7 +386,7 @@ Here are some things you can ask Claude to do with your Pro Tools session:
 
 ## Available Tools
 
-The MCP server provides 36 tools across multiple categories:
+The MCP server provides 61 tools across multiple categories:
 
 ### Session Management
 - **get_session_info** - Get current session name, path, and sample rate

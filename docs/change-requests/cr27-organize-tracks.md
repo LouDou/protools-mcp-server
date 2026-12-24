@@ -1,6 +1,6 @@
 # CR27 — Name, colour and route existing tracks in one call
 
-**Status:** Open
+**Status:** Implemented in `c990980`. Tested against a simulated Pro Tools, not live.
 
 **Severity: medium.** Tidying a session someone else made means many small
 calls, with nothing to put it back.

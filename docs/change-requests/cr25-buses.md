@@ -1,6 +1,6 @@
 # CR25 — Create buses, and route to them by name
 
-**Status:** Open
+**Status:** Implemented in `f21be80`. Tested against a simulated Pro Tools, not live.
 
 **Severity: medium.** `route_track_output` takes signal path ids, which are hard
 to come by.

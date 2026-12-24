@@ -1,6 +1,6 @@
 # CR20 — Save and restore track state
 
-**Status:** Open
+**Status:** Implemented in `7957cef`. Tested against a simulated Pro Tools, not live.
 
 **Severity: medium.** Pro Tools does not undo mutes, solos, output changes or
 track heights, so an agent that changes them cannot put them back.
