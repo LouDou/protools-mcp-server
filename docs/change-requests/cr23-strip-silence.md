@@ -1,0 +1,27 @@
+# CR23 — Strip silence
+
+**Status:** Open
+
+**Severity: medium.** PTSL has no Strip Silence command. It can be composed:
+find the silence in each clip's source file, then `Clear` those ranges.
+
+**Change:** `strip_silence` takes tracks, a threshold, a minimum silence and
+start and end pads. `dry_run` is the default and returns the ranges.
+
+Clip positions come from the session text in samples; the file and the offset
+into it come from `GetClipList` and `GetFileLocation`.
+
+**`Clear` is destructive in ways its status does not show**, so:
+
+- the edit mode is set to Slip for the run: in Shuffle, clearing a range pulls
+  everything after it earlier;
+- "Automation Follows Edit" is off for the run, so automation stays;
+- the timeline is read back after the first range, after every 20, and at the
+  end. If a range is not empty, or anything else moved (an edit group does
+  this), the cuts since the last good check are undone and the run stops.
+
+**Skipped and reported:** clip groups, clips whose length differs from their
+source (faded, warped or varisped), files that are missing or not WAV or AIFF,
+files at another sample rate, and clips that are silent throughout.
+
+Detection reads the source file, so clip gain and inserts do not affect it.

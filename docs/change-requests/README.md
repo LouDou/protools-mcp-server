@@ -7,6 +7,10 @@ Everything was tested live against **Pro Tools 2026.4.0** with the 2026.04 SDK
 proto. CR1–CR5 came first; CR6 onward came from the full conversion (comps on
 playlists, fades, colours, markers, locks and long runs).
 
+CR19–CR28 cover whole session-preparation and delivery jobs. They are designed
+from the proto and the findings above, and are not verified against a running
+Pro Tools.
+
 | CR | Title | Status |
 | --- | --- | --- |
 | [CR1](cr01-folder-tracks.md) | Folder tracks: children can be created, and the obvious way is wrong | Implemented in `efa5011` |
@@ -27,3 +31,13 @@ playlists, fades, colours, markers, locks and long runs).
 | [CR16](cr16-batch-jobs.md) | Batch jobs: what they cost, and how they get stuck | Implemented in `2528589` |
 | [CR17](cr17-group-clips-media-info.md) | Two commands worth exposing | Implemented in `2528589` |
 | [CR18](cr18-midi-import.md) | MIDI import works, behind a dialog | Implemented in `bc95bb8` |
+| [CR19](cr19-bounce-versions.md) | Bounce a list of mix versions and stems, for one session or many | Open |
+| [CR20](cr20-track-snapshots.md) | Save and restore track state | Open |
+| [CR21](cr21-audio-file-analysis.md) | Analyse audio files without external programs | Open |
+| [CR22](cr22-import-stems.md) | Build a session from a folder of stems | Open |
+| [CR23](cr23-strip-silence.md) | Strip silence | Open |
+| [CR24](cr24-clean-up-names.md) | Clean up track names | Open |
+| [CR25](cr25-buses.md) | Create buses, and route to them by name | Open |
+| [CR26](cr26-import-session-tracks.md) | Import tracks from another session | Open |
+| [CR27](cr27-organize-tracks.md) | Name, colour and route existing tracks in one call | Open |
+| [CR28](cr28-outside-ptsl.md) | What stays out of reach without driving the GUI | Recorded |

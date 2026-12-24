@@ -1,0 +1,39 @@
+# CR19 — Bounce a list of mix versions and stems, for one session or many
+
+**Status:** Open
+
+**Severity: high.** Instrumentals, TV mixes, a cappellas and stems are all one
+mix with something muted or soloed. PTSL has every piece (`ExportMix`,
+`SetTrackMuteState`, `SetTrackSoloState`, `OpenSession`, `CloseSession`), but a
+caller doing it step by step can leave a mute behind.
+
+**Change:** `bounce_versions` takes a list of versions and runs it unattended.
+
+| `mode` | Files | State while bouncing |
+| --- | --- | --- |
+| `mix` | one | as the session is |
+| `mute` | one | `tracks` muted as well |
+| `solo` | one | only `tracks` soloed |
+| `each` | one per track in `tracks` | each soloed on its own (stems) |
+
+- **`dry_run` is the default.** It returns the files, range, source and
+  warnings, and changes nothing.
+- **Mute, solo, solo-safe and the timeline selection are always restored**, and
+  the restore is read back. The state is also saved as a snapshot
+  ([CR20](cr20-track-snapshots.md)) before the first change, so it survives the
+  server being killed.
+- **Aux tracks that are not solo safe go silent when another track is soloed.**
+  `solo_safe_tracks` makes them solo safe for the run; the plan warns about any
+  that are not covered.
+- **Existing files are never overwritten.** A name that is taken stops the plan.
+- **Every WAV or AIFF result is read back** for level and length. A silent or
+  clipped file is reported, because `Completed` says nothing about the content.
+- **`sessions`** opens each session in turn, bounces it and closes it without
+  saving, then reopens the first one. The session that is open must be saved
+  first, so it needs `save_open_session: true`.
+- **Bounces outlast a tool call.** The work runs as a job: `get_bounce_status`
+  waits for or reports on it, `cancel_bounce` stops after the current file.
+  Other tools are refused while it runs, since they would alter the bounce.
+
+**Limits:** inserts and sends cannot be bypassed over PTSL. To leave out master
+processing, choose a bus ahead of the master as `mix_source`.
