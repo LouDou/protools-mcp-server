@@ -26,8 +26,12 @@ with no say over folder, colour or output.
 
 **Conversions.** Files at another sample rate are sent with
 `AOperations_ConvertAudio`. A stereo file with identical channels goes in as a
-mono copy; the original is not touched. A one-sided file stays stereo, because
+mono copy; the original is not touched. It can then play quieter than it did,
+because pan depth applies to a mono track. A one-sided file stays stereo, because
 PTSL cannot set a pan.
+
+**Buses.** A bus that cannot be created ([CR25](cr25-buses.md)) is reported, and
+its tracks are imported with their default output.
 
 **Rules.** An instrument is recognised from words in the file name.
 `~/.protools-mcp/rules.json` gives instruments their folder, colour, height and

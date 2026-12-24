@@ -1,8 +1,57 @@
 import { home } from './home.js';
 import assert from 'node:assert/strict';
+import * as fs from 'fs';
 import * as path from 'path';
 import { test } from 'node:test';
-import { FakeProTools } from './fake.js';
+import { matchRule } from '../src/rules.js';
+import { FakeProTools, RATE, writeWav } from './fake.js';
+
+const tone = (t: number) => 0.3 * Math.sin(2 * Math.PI * 440 * t);
+let n = 0;
+const folder = () => path.join(home, `files${n++}`);
+
+test('import_stems plans, then builds folders, buses, tracks and clips', async () => {
+  const pt = new FakeProTools();
+  pt.add('Bass');
+  const dir = folder();
+  writeWav(path.join(dir, 'Kick In.wav'), 1, [tone, tone]);
+  writeWav(path.join(dir, 'Bass.wav'), 1, [tone, (t) => tone(t) / 2]);
+  writeWav(path.join(dir, 'LEADVOX.wav'), 1, [tone], 44100);
+  fs.mkdirSync(path.join(home, '.protools-mcp'), { recursive: true });
+  fs.writeFileSync(path.join(home, '.protools-mcp', 'rules.json'), JSON.stringify({
+    instruments: [
+      { name: 'Kick', keywords: ['kick'], folder: 'Drums', color: 'red', output_bus: 'Drum Bus' },
+      { name: 'Lead Vocal', folder: 'Vocals', height: 'THeight_Large' },
+    ],
+  }));
+  const args = { files: [dir], position: '2|1|000' };
+  const plan = await pt.call('import_stems', args);
+  assert.match(plan.text, /Kick In\.wav → "Kick In" \(mono\) in "Drums".*fake stereo/, plan.text);
+  assert.match(plan.text, /"Bass 1" \(stereo\)/);
+  assert.equal(pt.tracks.length, 1);
+
+  const r = await pt.call('import_stems', { ...args, dry_run: false });
+  assert.equal(r.isError, false, r.text);
+  const track = (name: string) => pt.tracks.find((t) => t.name === name)!;
+  assert.deepEqual([track('Kick In').parent, track('Kick In').format, track('Kick In').color], ['Drums', 'TFormat_Mono', pt.palette[7]]);
+  assert.deepEqual(track('Kick In').output, [pt.buses.find((b) => b.name === 'Drum Bus')!.id]);
+  assert.deepEqual([track('LEADVOX').parent, track('LEADVOX').height], ['Vocals', 'THeight_Large']);
+  assert.deepEqual(track('LEADVOX').clips.map((c) => [c.start, c.end]), [[2 * RATE, 3 * RATE]]);
+  assert.equal(JSON.parse(r.text.match(/track_ids: (\[.*\])/)![1]).length, 5);
+  assert.equal(fs.readdirSync(dir).length, 3, 'originals are untouched');
+});
+
+test('import_stems reports a clip that did not land, and refuses MIDI', async () => {
+  const pt = new FakeProTools();
+  const dir = folder();
+  writeWav(path.join(dir, 'x.wav'), 1, [tone]);
+  pt.failing.set('SpotClipsByID', 'no');
+  const r = await pt.call('import_stems', { files: [dir], dry_run: false });
+  assert.ok(r.isError);
+  assert.match(r.text, /Imported 0 of 1[\s\S]*Placing x\.wav failed: no/);
+  fs.writeFileSync(path.join(dir, 'x.mid'), '');
+  assert.match((await pt.call('import_stems', { files: [path.join(dir, 'x.mid')] })).text, /import_midi/);
+});
 
 test('buses are routed to by name only when their id is known', async () => {
   const pt = new FakeProTools();
@@ -19,6 +68,40 @@ test('a snapshot is refused for another session', async () => {
   await pt.call('snapshot_tracks', { label: 'x' });
   pt.openFake(path.join(home, 'Else', 'Else.ptx'));
   assert.match((await pt.call('restore_tracks', { label: 'x' })).text, /belongs to/);
+});
+
+test('create_session saves and closes the open one only when allowed', async () => {
+  const pt = new FakeProTools();
+  const args = { name: 'New', location: home, template_group: 'Mine', template_name: 'Mix' };
+  assert.match((await pt.call('create_session', args)).text, /save_open_session/);
+  assert.match((await pt.call('create_session', { ...args, save_open_session: true })).text, /Created and opened "New"/);
+  assert.ok(pt.log.includes('SaveSession'));
+  const open = pt.open;
+  pt.failing.set('CreateSession', 'no such template');
+  const failed = await pt.call('create_session', { ...args, name: 'Other', save_open_session: true });
+  assert.match(failed.text, /no such template.*is open again/);
+  assert.equal(pt.open, open);
+});
+
+test('instruments are recognised', () => {
+  const expected: Record<string, string> = {
+    'Kick In': 'Kick', SNRTOP: 'Snare', LEADVOX: 'Lead Vocal', 'Bass Drum 2': 'Kick', BassDI: 'Bass', 'BV Hi L': 'Backing Vocal',
+    GTRAMP: 'Guitar', OH: 'Overheads', 'backing_vox_01': 'Backing Vocal', Bassoon: 'Woodwind', '808': 'Bass',
+  };
+  for (const [name, instrument] of Object.entries(expected)) assert.equal(matchRule(name, [])?.name, instrument, name);
+  assert.equal(matchRule('Audio 1_03', []), null);
+});
+
+test('import_stems goes on without a bus it cannot create, and keeps files Pro Tools did not copy', async () => {
+  const pt = new FakeProTools();
+  const dir = folder();
+  writeWav(path.join(dir, 'x.wav'), 1, [tone, tone]);
+  pt.failing.set('CreateSignalPath', "Creating signal paths of type 'SPType_Bus' is not yet implemented.");
+  pt.linkImports = true;
+  const r = await pt.call('import_stems', { files: [dir], tracks: [{ file: 'x.wav', output_bus: 'New' }], dry_run: false });
+  assert.match(r.text, /Imported 1 of 1[\s\S]*keep their default output[\s\S]*has been kept/);
+  assert.ok(pt.files.every((f) => fs.existsSync(f.path)));
+  fs.rmSync(path.dirname(path.dirname(pt.files[0].path)), { recursive: true });
 });
 
 test('restore_tracks does not give one track the state of another that took its name', async () => {

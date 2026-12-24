@@ -1,6 +1,7 @@
 import { PTSLClient } from '../grpc/client.js';
 import { CommandId } from '../grpc/commands.js';
 import { onEditSelection } from './editing.js';
+import { sendStep } from './support.js';
 
 /**
  * Timeline Tool
@@ -138,7 +139,7 @@ export const timelineTools = [
 // Data Structures
 // ============================================================================
 
-interface ClipInstance {
+export interface ClipInstance {
   name: string;
   startTime: string;
   endTime: string;
@@ -147,7 +148,7 @@ interface ClipInstance {
   isGroup: boolean;  // a clip group, listed as "<track>.grp"
 }
 
-interface TrackMap {
+export interface TrackMap {
   name: string;
   format: string;  // channel format from the export, e.g. "Mono", "Stereo"; "" if not given
   clips: ClipInstance[];
@@ -760,6 +761,25 @@ async function selectClipOnTimeline(
 
 interface ParseResult {
   tracks: TrackMap[];
+}
+
+/** The audio tracks and their clips as Pro Tools lists them, with times in samples. Does not touch the index. */
+export async function readTimeline(client: PTSLClient): Promise<TrackMap[]> {
+  const response = await sendStep(client, 'ExportSessionInfoAsText', CommandId.ExportSessionInfoAsText, {
+    include_file_list: false,
+    include_clip_list: false,
+    include_markers: false,
+    include_plugin_list: false,
+    include_track_edls: true,
+    show_sub_frames: false,
+    include_user_timestamps: false,
+    track_list_type: 'TListType_AllTracks',
+    fade_handling_type: 'FHType_ShowCrossfades',
+    location_type: 'TLType_Samples',
+    text_as_file_format: 'TFFormat_UTF8',
+    output_type: 'ESIOType_String',
+  });
+  return parseSessionExport(response.response_body?.session_info ?? '').tracks;
 }
 
 /** " (muted)", " (clip group)" etc. for a listed clip. */

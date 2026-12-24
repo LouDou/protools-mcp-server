@@ -407,6 +407,20 @@ The MCP server provides 36 tools across multiple categories:
 - **create_bus** - Create a bus that tracks can then be routed to by name
 - **snapshot_tracks** / **restore_tracks** - Save and restore names, mutes, solos, solo safe, heights, colours and outputs
 
+### Session Setup
+- **create_session** - Create a session, optionally from a template
+- **import_stems** - Import audio files as named, coloured, routed tracks inside folders
+
+Tools that change many things at once default to `dry_run: true` and return a plan.
+`import_stems` can take folders, colours, heights and output
+buses per instrument from `~/.protools-mcp/rules.json`:
+
+```json
+{ "instruments": [
+  { "name": "Kick", "keywords": ["kick", "bd"], "folder": "Drums", "color": "red", "output_bus": "Drum Bus" }
+] }
+```
+
 ### Bouncing
 - **bounce_versions** - Bounce a list of mixes, instrumentals, a cappellas and stems, for one session or a queue, with mutes and solos put back
 - **get_bounce_status** / **cancel_bounce** - Follow or stop a running bounce
@@ -535,6 +549,7 @@ Pro Tools Application
 - ⚠️ MIDI clip timeline positions cannot be indexed (PTSL API limitation)
 - ⚠️ Some advanced Pro Tools features not yet exposed via PTSL
 - ⚠️ `analyze_audio` requires external dependencies (ffmpeg, aubio)
+- ⚠️ Tempo, meter, edit groups, pans, sends, plug-ins and track presets cannot be set over PTSL
 - ⚠️ Raw audio delivery limited to 10 seconds due to MCP message size constraints
 
 ### Potential Future Enhancements

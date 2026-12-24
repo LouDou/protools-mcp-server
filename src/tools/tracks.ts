@@ -795,6 +795,31 @@ export async function paletteIndex(client: PTSLClient, hex: string): Promise<num
   return index < 0 ? null : index + 1;
 }
 
+/** Resolve a curated name or hex string to a 1-based color_index, with a note on the match. Throws if it is neither. */
+export async function resolveColor(client: PTSLClient, color: string): Promise<{ index: number; note: string }> {
+  const key = color.trim().toLowerCase().replace(/\s+/g, '');
+  if (key in CURATED_COLORS) {
+    // 0-based palette -> 1-based color_index
+    return { index: CURATED_COLORS[key] + 1, note: ` (curated "${key}" -> palette idx ${CURATED_COLORS[key]})` };
+  }
+  const target = parseHex(color);
+  if (!target) {
+    throw new Error(`Unknown color "${color}". Use a curated name (${Object.keys(CURATED_COLORS).join(', ')}), a hex string, or pass color_index directly.`);
+  }
+  const palette = await fetchPalette(client, 'CPTarget_Tracks');
+  let best = -1, bestDist = Infinity;
+  palette.forEach((hex, i) => {
+    const c = parseHex(hex);
+    if (!c) return;
+    const dist = (c.r - target.r) ** 2 + (c.g - target.g) ** 2 + (c.b - target.b) ** 2;
+    if (dist < bestDist) { bestDist = dist; best = i; }
+  });
+  if (best < 0) {
+    throw new Error(`Could not match hex color "${color}" to the palette.`);
+  }
+  return { index: best + 1, note: ` (nearest palette idx ${best} = ${palette[best]} to hex ${color})` };
+}
+
 async function setTrackColor(client: PTSLClient, trackNames: string[], colorIndex?: number, color?: string) {
   try {
     if (!trackNames || trackNames.length === 0) {
@@ -806,31 +831,7 @@ async function setTrackColor(client: PTSLClient, trackNames: string[], colorInde
 
     // Only resolve `color` when color_index was not given (color_index wins, verbatim).
     if (resolvedIndex === undefined && color !== undefined) {
-      const key = color.trim().toLowerCase().replace(/\s+/g, '');
-      if (key in CURATED_COLORS) {
-        resolvedIndex = CURATED_COLORS[key] + 1; // 0-based palette -> 1-based color_index
-        note = ` (curated "${key}" -> palette idx ${CURATED_COLORS[key]})`;
-      } else if (parseHex(color)) {
-        const target = parseHex(color)!;
-        const palette = await fetchPalette(client, 'CPTarget_Tracks');
-        let best = -1, bestDist = Infinity;
-        palette.forEach((hex, i) => {
-          const c = parseHex(hex);
-          if (!c) return;
-          const dist = (c.r - target.r) ** 2 + (c.g - target.g) ** 2 + (c.b - target.b) ** 2;
-          if (dist < bestDist) { bestDist = dist; best = i; }
-        });
-        if (best < 0) {
-          return { content: [{ type: 'text', text: `Could not match hex color "${color}" to the palette.` }], isError: true };
-        }
-        resolvedIndex = best + 1;
-        note = ` (nearest palette idx ${best} = ${palette[best]} to hex ${color})`;
-      } else {
-        return {
-          content: [{ type: 'text', text: `Unknown color "${color}". Use a curated name (${Object.keys(CURATED_COLORS).join(', ')}), a hex string, or pass color_index directly.` }],
-          isError: true,
-        };
-      }
+      ({ index: resolvedIndex, note } = await resolveColor(client, color));
     }
 
     if (resolvedIndex === undefined) {

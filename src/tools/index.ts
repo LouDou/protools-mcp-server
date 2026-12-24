@@ -10,6 +10,7 @@ import { timelineTools, handleTimelineTool } from './timeline.js';
 import { analyzeTools, handleAnalyzeTool } from './analyze.js';
 import { bounceTools, handleBounceTool, isBouncing } from './bounce.js';
 import { snapshotTools, handleSnapshotTool } from './snapshot.js';
+import { stemTools, handleStemTool } from './stems.js';
 import { routingTools, handleRoutingTool } from './routing.js';
 import { audioFileTools, handleAudioFileTool } from './audiofiles.js';
 import { rawTools, handleRawTool } from './raw.js';
@@ -30,6 +31,7 @@ export const allTools = [
   ...analyzeTools,
   ...bounceTools,
   ...snapshotTools,
+  ...stemTools,
   ...routingTools,
   ...audioFileTools,
   ...rawTools,
@@ -122,6 +124,10 @@ async function routeToolCall(
 
   if (snapshotTools.some((t) => t.name === toolName)) {
     return await handleSnapshotTool(toolName, args, client);
+  }
+
+  if (stemTools.some((t) => t.name === toolName)) {
+    return await handleStemTool(toolName, args, client);
   }
 
   if (routingTools.some((t) => t.name === toolName)) {

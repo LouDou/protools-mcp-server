@@ -539,6 +539,7 @@ PREFER these typed track tools over raw \`ptsl_command\` — their input schemas
 - \`set_track_height\`, \`delete_tracks\`, \`route_track_output\` (get/assign/clear main output; assign by \`bus_name\`, \`like_track\` or ids).
 - \`create_bus\` — CreateSignalPath, remembering the id. PTSL never gives the id of a bus that already exists: copy it from a routed track with \`like_track\`.
 - \`bounce_versions\` — ExportMix for a list of mix, mute, solo and per-track versions, over one session or a queue. Mutes and solos are restored and each file is checked.
+- \`create_session\`, \`import_stems\` — build a session from a template and audio files.
 - \`snapshot_tracks\` / \`restore_tracks\` — Pro Tools does not undo mutes, solos, outputs or heights. Take a snapshot before changing them.
 - \`analyze_audio_files\` — level, fake stereo, tempo and key of files on disk.
 Tools that change many things take \`dry_run\`, true by default: show the user the plan, then run with \`dry_run: false\`.
