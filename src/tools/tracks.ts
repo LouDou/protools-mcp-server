@@ -784,6 +784,12 @@ async function fetchPalette(client: PTSLClient, target: string): Promise<string[
   return response.response_body?.color_list || [];
 }
 
+/** The 1-based color_index of an exact palette colour, or null. */
+export async function paletteIndex(client: PTSLClient, hex: string): Promise<number | null> {
+  const index = (await fetchPalette(client, 'CPTarget_Tracks')).findIndex((c) => c.toLowerCase() === hex.toLowerCase());
+  return index < 0 ? null : index + 1;
+}
+
 async function setTrackColor(client: PTSLClient, trackNames: string[], colorIndex?: number, color?: string) {
   try {
     if (!trackNames || trackNames.length === 0) {

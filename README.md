@@ -404,6 +404,7 @@ The MCP server provides 36 tools across multiple categories:
 - **rename_track** - Rename a track (and its target playlist)
 - **delete_tracks** - Delete tracks, optionally discarding alternate playlists so their names can be reused
 - **set_track_color**, **set_track_height**, **route_track_output** - Track appearance and routing
+- **snapshot_tracks** / **restore_tracks** - Save and restore names, mutes, solos, solo safe, heights, colours and outputs
 
 ### Timeline & Clips
 - **refresh_pro_tools_index** - Sync timeline cache with Pro Tools session

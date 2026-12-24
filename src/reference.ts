@@ -537,6 +537,7 @@ PREFER these typed track tools over raw \`ptsl_command\` — their input schemas
 - \`set_track_color\` — pass \`color_index\` (1-based, verbatim) OR \`color\` (curated name like "red"/"purple", or a hex). Named colors resolve to fixed, consistent palette indices.
 - \`get_color_palette\` — returns parsed entries with the ready-to-use \`color_index\`, RGB, and a hue label.
 - \`set_track_height\`, \`delete_tracks\`, \`route_track_output\` (get/assign/clear main output).
+- \`snapshot_tracks\` / \`restore_tracks\` — Pro Tools does not undo mutes, solos, outputs or heights. Take a snapshot before changing them.
 - \`analyze_audio_files\` — level, fake stereo, tempo and key of files on disk.
 Use raw \`ptsl_command\` only for commands without a dedicated tool.
 
