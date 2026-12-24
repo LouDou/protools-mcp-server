@@ -430,7 +430,7 @@ buses per instrument from `~/.protools-mcp/rules.json`:
 - **get_bounce_status** / **cancel_bounce** - Follow or stop a running bounce
 
 ### Timeline & Clips
-- **refresh_pro_tools_index** - Sync timeline cache with Pro Tools session
+- **refresh_pro_tools_index** - Read the timeline and count its clips (the other timeline tools read it on every call)
 - **get_timeline_tracks** - Browse tracks with pagination
 - **get_timeline_clips** - Browse clips with pagination
 - **search_timeline** - Search for tracks/clips by name

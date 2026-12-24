@@ -224,7 +224,7 @@ export async function findBuses(client: PTSLClient, wanted: string[]): Promise<B
         await assign(probe, bus.id);
         names = await newNames();
       } catch {
-        // The bus is not there any more.
+        // The id does not exist.
       }
       if (!names.length) {
         gone.push(bus.id);

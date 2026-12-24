@@ -665,3 +665,18 @@ test('a session closed while it is being looked at is neither saved nor accepted
   assert.equal(pt.confirmSession('Song', 'first'), false);
   assert.equal(pt.confirmSession('Song', 'second'), true);
 });
+
+test('timeline tools show edits made in Pro Tools since the last call', async () => {
+  const pt = new FakeProTools();
+  pt.add('Vox', { clips: [{ name: 'take', start: 0, end: RATE }] });
+  assert.match((await pt.call('get_timeline_clips')).text, /take/);
+  pt.tracks[0].name = 'Lead';
+  pt.tracks[0].clips = [{ name: 'comp', start: RATE, end: 2 * RATE }];
+  const clips = (await pt.call('get_timeline_clips')).text;
+  assert.ok(/comp/.test(clips) && /Lead/.test(clips) && !/take/.test(clips), clips);
+  assert.match((await pt.call('search_timeline', { query: 'take' })).text, /No results/);
+  assert.match((await pt.call('get_timeline_tracks')).text, /Lead/);
+  pt.failing.set('ExportSessionInfoAsText', 'busy');
+  const failed = await pt.call('get_timeline_clips');
+  assert.ok(failed.isError && !/comp/.test(failed.text), 'nothing old is shown when Pro Tools cannot be read');
+});

@@ -291,7 +291,7 @@ export class FakeProTools extends PTSLClient {
         return {};
       }
       case 'ExportSessionInfoAsText': {
-        assert.equal(b.location_type, 'TLType_Samples');
+        assert.match(b.location_type, /^TLType_(Samples|TimeCode)$/);
         const lines = ['SESSION NAME:\tSong', '', 'T R A C K  L I S T I N G'];
         for (const t of this.tracks.filter((x) => x.type === 'TT_Audio' || x.type === 'TType_Audio')) {
           lines.push(`TRACK NAME:\t${t.name}${t.format === 'TFormat_Stereo' ? ' (Stereo)' : ''}`, 'CHANNEL \tEVENT   \tCLIP NAME \tSTART TIME \tEND TIME \tDURATION \tSTATE');

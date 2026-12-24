@@ -172,10 +172,7 @@ async function getSessionInfo(client: PTSLClient) {
  */
 async function getSessionOverview(client: PTSLClient) {
   try {
-    // Auto-refresh timeline cache if not initialized
-    if (!getTimelineCacheStats()) {
-      await refreshProToolsIndex(client);
-    }
+    const timelineRead = !(await refreshProToolsIndex(client)).isError;
 
     // Gather all session information in parallel
     const opening = client.getOpening();
@@ -236,8 +233,7 @@ async function getSessionOverview(client: PTSLClient) {
       .map(([type, count]) => `  - ${type}: ${count}`)
       .join('\n');
 
-    // Get timeline cache stats if available
-    const cacheStats = getTimelineCacheStats();
+    const cacheStats = timelineRead ? getTimelineCacheStats() : null;
     const timelineSection = cacheStats
       ? `## Timeline Index
 - **Total Tracks**: ${cacheStats.totalTracks}
@@ -246,8 +242,7 @@ async function getSessionOverview(client: PTSLClient) {
 
 `
       : `## Timeline Index
-- **Status**: Not initialized
-- *Run refresh_pro_tools_index to build the timeline cache*
+- **Status**: Could not be read
 
 `;
 
@@ -275,9 +270,7 @@ async function getSessionOverview(client: PTSLClient) {
 ## Tracks (Total: ${tracks.length})
 ${trackSummary || '  No tracks'}
 
-${timelineSection}---
-*Use refresh_pro_tools_index to update the timeline cache*
-`;
+${timelineSection}`;
 
     return {
       content: [

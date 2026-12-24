@@ -19,8 +19,7 @@ export const timelineTools = [
   {
     name: 'refresh_pro_tools_index',
     description:
-      'Synchronizes the local cache with the Pro Tools timeline. ' +
-      'MANDATORY to call this tool if the user mentions recording new clips, moving audio on the timeline, or renaming tracks. ' +
+      'Read the Pro Tools timeline and count its tracks and clips. The other timeline tools read it by themselves on every call, so this is not needed before them. ' +
       'It triggers "Export Session Info as Text" in Pro Tools and parses the result to build a timeline map. ' +
       'This provides a searchable index of audio clips and their timeline positions. ' +
       'LIMITATION: Only indexes audio clips - MIDI clips cannot be indexed due to PTSL API restrictions.',
@@ -32,9 +31,8 @@ export const timelineTools = [
   {
     name: 'get_timeline_tracks',
     description:
-      'Get a list of all tracks from the locally cached timeline index. ' +
-      'Returns track names, types, and clip counts. ' +
-      'Does not communicate with Pro Tools directly.',
+      'Get a list of the audio tracks on the timeline, read from Pro Tools on each call. ' +
+      'Returns track names, types, and clip counts.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -87,9 +85,7 @@ export const timelineTools = [
   {
     name: 'search_timeline',
     description:
-      'Fast search of the locally cached timeline index. Queries audio clip names and track names. ' +
-      'If no results are found, automatically re-indexes the timeline from Pro Tools and retries the search. ' +
-      'This ensures you always get the most up-to-date results without manual re-indexing. ' +
+      'Search the audio clip names and track names on the timeline, read from Pro Tools on each call. ' +
       'LIMITATION: Only searches audio clips - MIDI clips are not indexed.',
     inputSchema: {
       type: 'object',
@@ -304,26 +300,13 @@ export async function refreshProToolsIndex(client: PTSLClient) {
 // ============================================================================
 
 /**
- * Get a list of tracks from the cached timeline data.
+ * Get a list of tracks on the timeline.
  */
-async function getTimelineTracks(args: any, client?: PTSLClient) {
+async function getTimelineTracks(args: any, client: PTSLClient) {
   try {
-    // Auto-refresh cache if not initialized
-    if (!sessionCache.lastSync && client) {
-      await refreshProToolsIndex(client);
-    }
-
-    if (!sessionCache.lastSync) {
-      return {
-        content: [
-          {
-            type: 'text',
-            text: 'Timeline index could not be initialized.',
-          },
-        ],
-        isError: true,
-      };
-    }
+    // Read every time: the session is also edited in Pro Tools, and nothing announces it.
+    const refreshed = await refreshProToolsIndex(client);
+    if (refreshed.isError) return refreshed;
 
     // Parse parameters with defaults
     const start = args.start || 0;
@@ -391,26 +374,13 @@ async function getTimelineTracks(args: any, client?: PTSLClient) {
 // ============================================================================
 
 /**
- * Get a paginated list of clips from the cached timeline data.
+ * Get a paginated list of clips on the timeline.
  */
-async function getTimelineClips(args: any, client?: PTSLClient) {
+async function getTimelineClips(args: any, client: PTSLClient) {
   try {
-    // Auto-refresh cache if not initialized
-    if (!sessionCache.lastSync && client) {
-      await refreshProToolsIndex(client);
-    }
-
-    if (!sessionCache.lastSync) {
-      return {
-        content: [
-          {
-            type: 'text',
-            text: 'Timeline index could not be initialized.',
-          },
-        ],
-        isError: true,
-      };
-    }
+    // Read every time: the session is also edited in Pro Tools, and nothing announces it.
+    const refreshed = await refreshProToolsIndex(client);
+    if (refreshed.isError) return refreshed;
 
     // Parse parameters with defaults
     const trackName = args.track_name;
@@ -534,27 +504,13 @@ async function getTimelineClips(args: any, client?: PTSLClient) {
 // ============================================================================
 
 /**
- * Searches the cached timeline data for clips, tracks, or markers.
- * Automatically re-indexes if no results are found and retries the search.
+ * Searches the timeline for clips, tracks, or markers.
  */
-async function searchTimeline(query: string, scope: string = 'all', client?: PTSLClient) {
+async function searchTimeline(query: string, scope: string = 'all', client: PTSLClient) {
   try {
-    // Auto-refresh cache if not initialized
-    if (!sessionCache.lastSync && client) {
-      await refreshProToolsIndex(client);
-    }
-
-    if (!sessionCache.lastSync) {
-      return {
-        content: [
-          {
-            type: 'text',
-            text: 'Timeline index could not be initialized.',
-          },
-        ],
-        isError: true,
-      };
-    }
+    // Read every time: the session is also edited in Pro Tools, and nothing announces it.
+    const refreshed = await refreshProToolsIndex(client);
+    if (refreshed.isError) return refreshed;
 
     // Helper function to perform the search
     const performSearch = () => {
@@ -602,33 +558,15 @@ async function searchTimeline(query: string, scope: string = 'all', client?: PTS
       return results;
     };
 
-    // First search attempt
-    let results = performSearch();
-    let totalResults = results.tracks.length + results.clips.length;
-    let reindexed = false;
+    const results = performSearch();
+    const totalResults = results.tracks.length + results.clips.length;
 
-    // If no results found and client is available, re-index and try again
-    if (totalResults === 0 && client) {
-      console.error(`No results found for "${query}", re-indexing timeline...`);
-      await refreshProToolsIndex(client);
-      reindexed = true;
-
-      // Retry search after re-indexing
-      results = performSearch();
-      totalResults = results.tracks.length + results.clips.length;
-    }
-
-    // Still no results after re-indexing
     if (totalResults === 0) {
-      const reindexMsg = reindexed
-        ? 'Timeline was re-indexed but still no matches found.'
-        : 'No results found.';
-
       return {
         content: [
           {
             type: 'text',
-            text: `No results found for query: "${query}"\n\n${reindexMsg}`,
+            text: `No results found for query: "${query}"`,
           },
         ],
       };
@@ -637,9 +575,6 @@ async function searchTimeline(query: string, scope: string = 'all', client?: PTS
     // Format results
     let resultText = `Found ${totalResults} results for query: "${query}"`;
 
-    if (reindexed) {
-      resultText += ` (after re-indexing timeline)`;
-    }
     resultText += '\n\n';
 
     if (results.tracks.length > 0) {
