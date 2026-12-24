@@ -213,7 +213,7 @@ const PAGE_SIZE = 1000;
  *   }
  * }
  */
-async function fetchMarkers(client: PTSLClient): Promise<any[]> {
+export async function fetchMarkers(client: PTSLClient): Promise<any[]> {
   const markers: any[] = [];
   for (let offset = 0; ; offset += PAGE_SIZE) {
     const response = await client.sendRequest(CommandId.GetMemoryLocations, {

@@ -8,6 +8,7 @@ import { editingTools, handleEditingTool } from './editing.js';
 import { markerTools, handleMarkerTool } from './markers.js';
 import { timelineTools, handleTimelineTool } from './timeline.js';
 import { analyzeTools, handleAnalyzeTool } from './analyze.js';
+import { bounceTools, handleBounceTool, isBouncing } from './bounce.js';
 import { snapshotTools, handleSnapshotTool } from './snapshot.js';
 import { routingTools, handleRoutingTool } from './routing.js';
 import { audioFileTools, handleAudioFileTool } from './audiofiles.js';
@@ -27,6 +28,7 @@ export const allTools = [
   ...markerTools,
   ...timelineTools,
   ...analyzeTools,
+  ...bounceTools,
   ...snapshotTools,
   ...routingTools,
   ...audioFileTools,
@@ -34,10 +36,37 @@ export const allTools = [
   ...diagnosticTools,
 ];
 
+/** Tools that may run at any time: they follow a bounce, or do not involve Pro Tools. */
+const UNQUEUED = new Set([...audioFileTools.map((t) => t.name), 'get_bounce_status', 'cancel_bounce']);
+
+let queue: Promise<unknown> = Promise.resolve();
+
+function refuseWhileBouncing(): void {
+  // Anything else sent to Pro Tools during a bounce could end up in the file.
+  if (isBouncing()) {
+    throw new Error('A bounce is running, so Pro Tools is left alone. Follow it with get_bounce_status or stop it with cancel_bounce.');
+  }
+}
+
+/**
+ * Run a tool. Tools take turns: many are a sequence of commands that relies on
+ * the selection, mutes or edit mode it has just set, which another would change.
+ */
+export async function handleToolCall(toolName: string, args: any, client: PTSLClient): Promise<any> {
+  if (UNQUEUED.has(toolName)) return routeToolCall(toolName, args, client);
+  refuseWhileBouncing();
+  const turn = queue.then(() => {
+    refuseWhileBouncing();
+    return routeToolCall(toolName, args, client);
+  });
+  queue = turn.catch(() => undefined);
+  return turn;
+}
+
 /**
  * Route tool calls to appropriate handlers
  */
-export async function handleToolCall(
+async function routeToolCall(
   toolName: string,
   args: any,
   client: PTSLClient
@@ -85,6 +114,10 @@ export async function handleToolCall(
   // Check analyze tools
   if (analyzeTools.find((t) => t.name === toolName)) {
     return await handleAnalyzeTool(toolName, args, client);
+  }
+
+  if (bounceTools.some((t) => t.name === toolName)) {
+    return await handleBounceTool(toolName, args, client);
   }
 
   if (snapshotTools.some((t) => t.name === toolName)) {

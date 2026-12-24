@@ -407,6 +407,10 @@ The MCP server provides 36 tools across multiple categories:
 - **create_bus** - Create a bus that tracks can then be routed to by name
 - **snapshot_tracks** / **restore_tracks** - Save and restore names, mutes, solos, solo safe, heights, colours and outputs
 
+### Bouncing
+- **bounce_versions** - Bounce a list of mixes, instrumentals, a cappellas and stems, for one session or a queue, with mutes and solos put back
+- **get_bounce_status** / **cancel_bounce** - Follow or stop a running bounce
+
 ### Timeline & Clips
 - **refresh_pro_tools_index** - Sync timeline cache with Pro Tools session
 - **get_timeline_tracks** - Browse tracks with pagination

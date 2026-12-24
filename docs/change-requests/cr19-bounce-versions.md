@@ -26,14 +26,19 @@ caller doing it step by step can leave a mute behind.
   `solo_safe_tracks` makes them solo safe for the run; the plan warns about any
   that are not covered.
 - **Existing files are never overwritten.** A name that is taken stops the plan.
-- **Every WAV or AIFF result is read back** for level and length. A silent or
-  clipped file is reported, because `Completed` says nothing about the content.
+- **The range is sent with each request.** Without `start_time` and `end_time`,
+  `ExportMix` exports the whole session, whatever is selected.
+- **Every WAV or AIFF result is read back** for level and length. A silent file
+  or one of the wrong length is a problem, and one at full scale is noted,
+  because `Completed` says nothing about the content.
 - **`sessions`** opens each session in turn, bounces it and closes it without
-  saving, then reopens the first one. The session that is open must be saved
+  saving, then reopens the first one. Sessions share version names, so a common
+  `directory` gets a subfolder for each. The session that is open must be saved
   first, so it needs `save_open_session: true`.
 - **Bounces outlast a tool call.** The work runs as a job: `get_bounce_status`
   waits for or reports on it, `cancel_bounce` stops after the current file.
-  Other tools are refused while it runs, since they would alter the bounce.
+  Other tools are refused while it runs, since they would alter the bounce. At
+  any time, tools that use Pro Tools take turns rather than overlap.
 
 **Limits:** inserts and sends cannot be bypassed over PTSL. To leave out master
 processing, choose a bus ahead of the master as `mix_source`.

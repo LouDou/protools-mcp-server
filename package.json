@@ -13,7 +13,7 @@
     "dev": "tsx src/index.ts",
     "dev:http": "tsx src/http-server.ts",
     "start:http": "node dist/http-server.js",
-    "test": "node --import tsx --test tests/audio.test.ts tests/session.test.ts",
+    "test": "node --import tsx --test tests/audio.test.ts tests/bounce.test.ts tests/session.test.ts",
     "test-cli": "tsx src/test-cli.ts",
     "setup": "tsx src/setup.ts",
     "lint": "eslint src",
