@@ -406,6 +406,7 @@ The MCP server provides 36 tools across multiple categories:
 - **set_track_color**, **set_track_height**, **route_track_output** - Track appearance and routing; outputs by bus name or "like this track"
 - **create_bus** - Create a bus that tracks can then be routed to by name
 - **organize_tracks** - Rename, colour, resize and route several tracks in one call
+- **clean_up_names** - Remove ".dup1", ".01", " copy" and file endings, numbering duplicates
 - **snapshot_tracks** / **restore_tracks** - Save and restore names, mutes, solos, solo safe, heights, colours and outputs
 
 ### Session Setup

@@ -4,6 +4,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { test } from 'node:test';
 import { matchRule } from '../src/rules.js';
+import { cleanName, planCleanNames } from '../src/tools/organize.js';
 import { FakeProTools, RATE, writeWav } from './fake.js';
 
 const tone = (t: number) => 0.3 * Math.sin(2 * Math.PI * 440 * t);
@@ -51,6 +52,27 @@ test('import_stems reports a clip that did not land, and refuses MIDI', async ()
   assert.match(r.text, /Imported 0 of 1[\s\S]*Placing x\.wav failed: no/);
   fs.writeFileSync(path.join(dir, 'x.mid'), '');
   assert.match((await pt.call('import_stems', { files: [path.join(dir, 'x.mid')] })).text, /import_midi/);
+});
+
+test('names are cleaned and numbered', () => {
+  assert.equal(cleanName('Vox.dup1.03'), 'Vox');
+  assert.equal(cleanName('Gtr copy 2.wav'), 'Gtr');
+  assert.equal(cleanName('.dup1'), '.dup1');
+  assert.deepEqual(planCleanNames(['Vox', 'Vox.dup1', 'Vox.dup1.03', 'Bass.01', 'Kick'], []), [
+    { from: 'Bass.01', to: 'Bass' }, { from: 'Vox', to: 'Vox 1' }, { from: 'Vox.dup1', to: 'Vox 2' }, { from: 'Vox.dup1.03', to: 'Vox 3' },
+  ]);
+  assert.deepEqual(planCleanNames(['Vox.01'], ['Vox', 'Vox 1']), [{ from: 'Vox.01', to: 'Vox 2' }]);
+});
+
+test('clean_up_names renames past names still in use, and is reversible', async () => {
+  const pt = new FakeProTools();
+  for (const name of ['A', 'A.01', 'B.wav']) pt.add(name);
+  const r = await pt.call('clean_up_names', { dry_run: false });
+  assert.equal(r.isError, false, r.text);
+  assert.deepEqual(pt.tracks.map((t) => t.name), ['A 1', 'A 2', 'B']);
+  const label = r.text.match(/label "([^"]+)"/)![1];
+  await pt.call('restore_tracks', { label, fields: ['name'] });
+  assert.deepEqual(pt.tracks.map((t) => t.name), ['A', 'A.01', 'B.wav']);
 });
 
 test('organize_tracks swaps names, sets colour and output, and is reversible', async () => {

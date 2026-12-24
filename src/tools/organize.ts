@@ -34,7 +34,93 @@ export const organizeTools = [
       required: ['tracks'],
     },
   },
+  {
+    name: 'clean_up_names',
+    description:
+      'Remove duplicate, playlist, copy and file endings from track names (".dup1", ".01", " copy", ".wav") and number tracks left with the same name, in session order. ' +
+      'dry_run is true by default and returns old → new. A snapshot is saved first; undo with restore_tracks and fields ["name"]. Requires `track_structure`.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        track_names: { type: 'array', items: { type: 'string' }, description: 'Tracks to clean (default: all)' },
+        dry_run: { type: 'boolean', description: 'Return the plan only (default true)' },
+      },
+    },
+  },
 ];
+
+const ENDINGS = [
+  /\.(wav|aiff?|mp3|m4a|aac)$/i,
+  /\.dup\d+$/i,
+  /\.\d{2}$/,
+  /[ _-]+copy([ _-]*\d+)?$/i,
+];
+
+export function cleanName(name: string): string {
+  let clean = name.trim();
+  for (let before = ''; before !== clean;) {
+    before = clean;
+    for (const ending of ENDINGS) {
+      const shorter = clean.replace(ending, '').trim();
+      if (shorter) clean = shorter;
+    }
+  }
+  return clean;
+}
+
+/** Old and new names for the chosen tracks, in session order, avoiding every name the other tracks hold. */
+export function planCleanNames(chosen: string[], others: string[]): { from: string; to: string }[] {
+  const taken = new Set(others.map((n) => n.toLowerCase()));
+  const groups = new Map<string, string[]>();
+  for (const name of chosen) {
+    const key = cleanName(name).toLowerCase();
+    groups.set(key, [...(groups.get(key) ?? []), name]);
+  }
+  // Names that stay as they are are taken too.
+  const renames: { from: string; to: string }[] = [];
+  const numbered: string[][] = [];
+  for (const [key, members] of groups) {
+    if (members.length === 1 && !taken.has(key)) {
+      taken.add(key);
+      renames.push({ from: members[0], to: cleanName(members[0]) });
+    } else {
+      numbered.push(members);
+    }
+  }
+  for (const members of numbered) {
+    let n = 0;
+    for (const from of members) {
+      const base = cleanName(from);
+      do n++; while (taken.has(`${base} ${n}`.toLowerCase()));
+      taken.add(`${base} ${n}`.toLowerCase());
+      renames.push({ from, to: `${base} ${n}` });
+    }
+  }
+  return renames.filter((r) => r.from !== r.to);
+}
+
+async function cleanUpNames(client: PTSLClient, args: any): Promise<ToolResult> {
+  const tracks = await listTracks(client);
+  const wanted = args.track_names?.length ? new Set(tracksNamed(tracks, args.track_names).map((t) => t.name)) : null;
+  const chosen = tracks.filter((t) => !wanted || wanted.has(t.name)).map((t) => t.name);
+  const renames = planCleanNames(chosen, tracks.filter((t) => wanted && !wanted.has(t.name)).map((t) => t.name));
+  if (renames.length === 0) return success('Every name is already clean.');
+  if (args.dry_run ?? true) {
+    return success(`**Plan** (nothing has been changed)\n\n${renames.map((r) => `- ${r.from} → ${r.to}`).join('\n')}\n\nRun again with dry_run: false to rename.`);
+  }
+  requirePermissions(client, 'renaming tracks', [PermissionGroup.TRACK_STRUCTURE]);
+  const label = automaticLabel('clean-up-names');
+  await takeSnapshot(client, label, false);
+  const { changes, problems } = await renameTracks(client, renames);
+  return {
+    ...success([
+      `Renamed ${changes.length} of ${renames.length} tracks:`, ...changes.map((c) => `- ${c}`),
+      ...(problems.length ? ['', 'Problems:', ...problems.map((p) => `- ${p}`)] : []),
+      '', `To undo: restore_tracks with label "${label}" and fields ["name"].`,
+    ].join('\n')),
+    ...(problems.length ? { isError: true } : {}),
+  };
+}
 
 async function organizeTracks(client: PTSLClient, args: any): Promise<ToolResult> {
   if (!args.tracks?.length) return failure('Provide tracks.');
@@ -88,9 +174,9 @@ async function organizeTracks(client: PTSLClient, args: any): Promise<ToolResult
   };
 }
 
-export async function handleOrganizeTool(_toolName: string, args: any, client: PTSLClient): Promise<ToolResult> {
+export async function handleOrganizeTool(toolName: string, args: any, client: PTSLClient): Promise<ToolResult> {
   try {
-    return await organizeTracks(client, args);
+    return toolName === 'clean_up_names' ? await cleanUpNames(client, args) : await organizeTracks(client, args);
   } catch (error) {
     return failure(errorText(error));
   }
