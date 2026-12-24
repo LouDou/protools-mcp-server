@@ -405,6 +405,7 @@ The MCP server provides 36 tools across multiple categories:
 - **delete_tracks** - Delete tracks, optionally discarding alternate playlists so their names can be reused
 - **set_track_color**, **set_track_height**, **route_track_output** - Track appearance and routing; outputs by bus name or "like this track"
 - **create_bus** - Create a bus that tracks can then be routed to by name
+- **organize_tracks** - Rename, colour, resize and route several tracks in one call
 - **snapshot_tracks** / **restore_tracks** - Save and restore names, mutes, solos, solo safe, heights, colours and outputs
 
 ### Session Setup
@@ -413,7 +414,7 @@ The MCP server provides 36 tools across multiple categories:
 - **import_session_tracks** - Import the tracks of another session
 
 Tools that change many things at once default to `dry_run: true` and return a plan.
-`import_stems` can take folders, colours, heights and output
+`import_stems` and `organize_tracks` can take folders, colours, heights and output
 buses per instrument from `~/.protools-mcp/rules.json`:
 
 ```json

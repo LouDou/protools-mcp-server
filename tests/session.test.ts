@@ -53,6 +53,21 @@ test('import_stems reports a clip that did not land, and refuses MIDI', async ()
   assert.match((await pt.call('import_stems', { files: [path.join(dir, 'x.mid')] })).text, /import_midi/);
 });
 
+test('organize_tracks swaps names, sets colour and output, and is reversible', async () => {
+  const pt = new FakeProTools();
+  pt.palette[3] = '#ff000000';
+  pt.add('A');
+  pt.add('B', { output: ['0xother'] });
+  const before = pt.state();
+  const r = await pt.call('organize_tracks', { dry_run: false, tracks: [{ track: 'A', new_name: 'B', color: 'red', like_track: 'B' }, { track: 'B', new_name: 'A' }] });
+  assert.equal(r.isError, false, r.text);
+  assert.deepEqual(pt.tracks.map((t) => [t.name, t.output[0]]), [['B', '0xother'], ['A', '0xother']]);
+  const label = r.text.match(/label "([^"]+)"/)![1];
+  const back = await pt.call('restore_tracks', { label, fields: ['name', 'color', 'output'] });
+  assert.equal(back.isError, false, back.text);
+  assert.equal(pt.state(), before);
+});
+
 test('buses are routed to by name only when their id is known', async () => {
   const pt = new FakeProTools();
   pt.add('A');
@@ -109,6 +124,25 @@ test('import_stems goes on without a bus it cannot create, and keeps files Pro T
   assert.match(r.text, /Imported 1 of 1[\s\S]*keep their default output[\s\S]*has been kept/);
   assert.ok(pt.files.every((f) => fs.existsSync(f.path)));
   fs.rmSync(path.dirname(path.dirname(pt.files[0].path)), { recursive: true });
+});
+
+test('a rename that fails half way does not leave a temporary name', async () => {
+  const pt = new FakeProTools();
+  pt.add('A');
+  pt.add('B');
+  const send = pt.sendRequest.bind(pt);
+  // "A" is refused the first time, as if another playlist held it.
+  let first = true;
+  pt.sendRequest = async (id: number, body: any) => {
+    if (body?.new_name === 'A' && first) {
+      first = false;
+      return { header: { status: 'Failed' }, response_error_json: '{"errors":[{"command_error_message":"held"}]}' };
+    }
+    return send(id, body);
+  };
+  const r = await pt.call('organize_tracks', { dry_run: false, tracks: [{ track: 'A', new_name: 'B' }, { track: 'B', new_name: 'A' }] });
+  assert.ok(r.isError);
+  assert.deepEqual(pt.tracks.map((t) => t.name), ['A', 'B'], r.text);
 });
 
 test('restore_tracks does not give one track the state of another that took its name', async () => {
