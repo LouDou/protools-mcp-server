@@ -75,7 +75,7 @@ export async function takeSnapshot(client: PTSLClient, label: string, withOutput
         state.output = await trackOutput(client, state.id);
       } catch (error) {
         // Other track types (MIDI, VCA, video) have no main output, and are refused.
-        if (/_(Audio|Aux|Instrument|Master|RoutingFolder)$/.test(String(track.type))) state.output_error = errorText(error);
+        if (/_(Audio|Aux|Instrument|RoutingFolder)$/.test(String(track.type))) state.output_error = errorText(error);
       }
     }
     tracks.push(state);

@@ -71,6 +71,7 @@ export class FakeProTools extends PTSLClient {
   /** Imports refer to the files given instead of copying them. */
   linkImports = false;
   undoStack: string[] = [];
+  transport = 'TState_TransportStopped';
   private nextId = 1;
 
   constructor(allow = 'all') {
@@ -236,6 +237,10 @@ export class FakeProTools extends PTSLClient {
       case 'SetTimelineSelection':
         assert.equal(b.location_type, 'TLType_Samples');
         this.selection = { start: samples(b.in_time), end: samples(b.out_time) }; return {};
+      case 'GetTransportState': return { current_setting: this.transport };
+      case 'TogglePlayState':
+        this.transport = this.transport === 'TState_TransportStopped' ? 'TState_TransportPlaying' : 'TState_TransportStopped';
+        return {};
       case 'GetEditMode': return { current_setting: this.editMode };
       case 'SetEditMode': this.editMode = b.edit_mode; return {};
       case 'GetEditModeOptions': return { edit_mode_options: this.editOptions };

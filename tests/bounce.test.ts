@@ -171,3 +171,13 @@ test('similar names are not mistaken for each other, and formats are checked in 
   assert.match((await pt.call('bounce_versions', { versions: [versions[1]], directory, sample_rate: 47000 })).text, /not a sample rate/);
   assert.match((await pt.call('bounce_versions', { versions: [versions[1]], directory, file_type: 'MP3', sample_rate: 96000 })).text, /MP3 can only/);
 });
+
+test('only the bounce itself talks to Pro Tools while it runs', async () => {
+  const { pt, directory } = setup();
+  pt.exportDelay = 100;
+  await pt.call('bounce_versions', { versions: [versions[0]], directory, dry_run: false, wait_seconds: 0 });
+  for (const tool of ['search_timeline', 'get_timeline_tracks', 'get_timeline_clips', 'stop']) {
+    await assert.rejects(pt.call(tool, { query: 'x' }), /A bounce is running/, tool);
+  }
+  await pt.call('get_bounce_status', { wait_seconds: 5 });
+});

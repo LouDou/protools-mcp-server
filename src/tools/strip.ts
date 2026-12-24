@@ -39,6 +39,8 @@ const CHECK_EVERY = 20;
 
 const ELASTIC_AUDIO = 'Tracks using Elastic Audio must be rendered or committed first: PTSL does not show warping inside a clip, so the silence found in the file may not be silent on the track.';
 
+const NO_EFFECT = 'A locked clip does this. So does a track that is showing automation, which may then have lost some: look at Edit > Undo in Pro Tools.';
+
 interface Cut { track: string; start: number; end: number }
 
 /** A stereo clip is listed per channel (`Name.L`, `Name.R`) in the clip list, and may be without the suffix in the timeline. */
@@ -189,6 +191,7 @@ async function stripSilence(client: PTSLClient, args: any): Promise<ToolResult> 
 
   const problems: string[] = [];
   let sent = 0;
+  let completed = 0;
   /** Cuts seen on the timeline. */
   let checked = 0;
   /** The timeline holds something other than the checked cuts, or could not be read. */
@@ -213,6 +216,7 @@ async function stripSilence(client: PTSLClient, args: any): Promise<ToolResult> 
       // Counted first: a request that fails may have been carried out.
       sent++;
       await sendStep(client, 'Clear', CommandId.Clear);
+      completed++;
       if (sent !== 1 && sent % CHECK_EVERY !== 0 && sent !== cuts.length) continue;
       if (!(await holds(sent))) throw new Error('the timeline was not as expected (an edit group or a locked clip can do this)');
       checked = sent;
@@ -222,13 +226,19 @@ async function stripSilence(client: PTSLClient, args: any): Promise<ToolResult> 
     try {
       if (sent > checked) {
         if (await holds(sent)) checked = sent;
-        else if (sent - 1 > checked && (await holds(sent - 1))) checked = sent - 1;
-        else {
+        else if (sent - 1 > checked && (await holds(sent - 1))) {
+          checked = sent - 1;
+          if (completed === sent) {
+            // It may have left an undo step for automation it removed.
+            uncertain = true;
+            outcome = ` The last one cleared no audio. ${NO_EFFECT}`;
+          }
+        } else {
           // A Clear that did nothing left no undo step, so undoing it would take back the user's own last edit.
           let steps = sent - checked;
           let back = await holds(checked);
           outcome = back
-            ? ' No audio was cleared since the last good check, so nothing was undone. A locked clip does this. So does a track that is showing automation, which may then have lost some: look at Edit > Undo in Pro Tools.'
+            ? ' No audio was cleared since the last good check, so nothing was undone. ' + NO_EFFECT
             : ' The cuts since the last good check were undone.';
           while (!back && steps-- > 0) {
             await sendStep(client, 'Undo', CommandId.Undo, { levels: 1 });

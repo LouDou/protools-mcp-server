@@ -318,6 +318,13 @@ test('strip_silence counts only cuts it has seen when a step fails between check
     assert.equal(b.pt.undoStack.length, cuts + 1);
   }
 
+  // Only the last reports success and does nothing: it may have removed automation, so no undo count is given.
+  const d = fiveGaps();
+  d.onClear((n) => (n === 5 ? 'ignore' : undefined));
+  const last = await d.pt.call('strip_silence', { ...strip, dry_run: false });
+  assert.match(last.text, /Stopped after 4 of 5 cuts.*cleared no audio.*automation[\s\S]*number of steps is not known/);
+  assert.equal(d.vox.clips.length, 5);
+
   // Nothing can be read any more: no undo count is given.
   const c = fiveGaps();
   c.onClear((n) => { if (n === 3) c.pt.failing.set('ExportSessionInfoAsText', 'gone'); return n === 3 ? 'fail' : undefined; });
@@ -395,4 +402,16 @@ test('import_stems lists a track that landed in the wrong place, and keeps mono 
   const kept = (await pt.call('import_stems', { ...args, tracks: [] })).text.match(/mono copies in (.*?), which has been kept/)![1];
   assert.ok(fs.existsSync(kept));
   fs.rmSync(kept, { recursive: true });
+});
+
+test('stop never starts playback', async () => {
+  const pt = new FakeProTools();
+  assert.match((await pt.call('stop')).text, /already stopped/);
+  assert.ok(!pt.log.includes('TogglePlayState'));
+  pt.transport = 'TState_TransportRecording';
+  assert.equal((await pt.call('stop')).isError, false);
+  assert.equal(pt.transport, 'TState_TransportStopped');
+  pt.transport = '';
+  assert.ok((await pt.call('stop')).isError);
+  assert.equal(pt.transport, '');
 });

@@ -43,11 +43,7 @@ export const allTools = [
 ];
 
 /** Tools that may run at any time: they follow a bounce, or do not involve Pro Tools. */
-const UNQUEUED = new Set([
-  ...audioFileTools.map((t) => t.name), 'get_bounce_status', 'cancel_bounce',
-  // These read the index that refresh_pro_tools_index made.
-  'get_timeline_tracks', 'get_timeline_clips', 'search_timeline',
-]);
+const UNQUEUED = new Set([...audioFileTools.map((t) => t.name), 'get_bounce_status', 'cancel_bounce']);
 
 /** Calls that are needed when another one is stuck, and cannot upset it. */
 const isUrgent = (toolName: string, args: any) =>

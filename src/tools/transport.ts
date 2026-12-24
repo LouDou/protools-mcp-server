@@ -1,5 +1,6 @@
 import { PTSLClient } from '../grpc/client.js';
 import { CommandId } from '../grpc/commands.js';
+import { sendStep, success } from './support.js';
 
 /**
  * Transport control MCP tools
@@ -136,7 +137,11 @@ async function play(client: PTSLClient) {
  */
 async function stop(client: PTSLClient) {
   try {
-    // TogglePlayState will stop if currently playing
+    // TogglePlayState would start playback if the transport is not running.
+    const state = await sendStep(client, 'GetTransportState', CommandId.GetTransportState);
+    const setting = state.response_body?.current_setting;
+    if (!setting) throw new Error('Pro Tools did not report the transport state, so nothing was sent.');
+    if (/Stopped$|IsStopping$/.test(String(setting))) return success('The transport is already stopped.');
     const response = await client.sendRequest(CommandId.TogglePlayState);
 
     if (response.header?.status === 'Failed') {
