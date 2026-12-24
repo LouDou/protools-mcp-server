@@ -454,6 +454,7 @@ buses per instrument from `~/.protools-mcp/rules.json`:
 - **clear** - Clear/delete selected audio
 - **create_fade** - Fade in, fade out or crossfade on specific tracks (requires `editing`)
 - **group_clips** - Group the clips on specific tracks within a range (requires `editing`)
+- **strip_silence** - Clear the silent parts of clips (requires `clipboard`)
 - **undo** - Undo last operation
 - **redo** - Redo last undone operation
 

@@ -19,6 +19,10 @@ into it come from `GetClipList` and `GetFileLocation`.
 - the timeline is read back after the first range, after every 20, and at the
   end. If a range is not empty, or anything else moved (an edit group does
   this), the cuts since the last good check are undone and the run stops.
+  Undo is only sent while the timeline differs: a `Clear` that had no effect, as
+  over a locked clip ([CR15](cr15-clip-locks.md)), leaves no undo step, and
+  undoing it would take back an earlier edit;
+- a stereo clip is only cut where both channels are silent.
 
 **Skipped and reported:** clip groups, clips whose length differs from their
 source (faded, warped or varisped), files that are missing or not WAV or AIFF,

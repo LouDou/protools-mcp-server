@@ -54,6 +54,56 @@ test('import_stems reports a clip that did not land, and refuses MIDI', async ()
   assert.match((await pt.call('import_stems', { files: [path.join(dir, 'x.mid')] })).text, /import_midi/);
 });
 
+function stripSetup() {
+  const pt = new FakeProTools();
+  const file = writeWav(path.join(folder(), 'gappy.wav'), 6, [(t) => ((t >= 1 && t < 2) || (t >= 4 && t < 5) ? tone(t) + 0.2 : 0)]);
+  const vox = pt.add('Vox', { format: 'TFormat_Mono' });
+  // The clip plays the file from 0.5 s, and sits at 10 s.
+  pt.addClip(vox, file, 10 * RATE, 5 * RATE, 0.5 * RATE);
+  const other = pt.add('Other', { format: 'TFormat_Mono' });
+  pt.addClip(other, file, 0, 6 * RATE, 0, 'other');
+  return { pt, vox, other };
+}
+const strip = { track_names: ['Vox'], start_pad: 0, end_pad: 0 };
+
+test('strip_silence cuts only the silence, in Slip, and restores the editing setup', async () => {
+  const { pt, vox, other } = stripSetup();
+  const options = { ...pt.editOptions };
+  assert.match((await pt.call('strip_silence', strip)).text, /3 ranges/);
+  assert.equal(vox.clips.length, 1);
+  const r = await pt.call('strip_silence', { ...strip, dry_run: false });
+  assert.equal(r.isError, false, r.text);
+  const seconds = vox.clips.map((c) => [c.start / RATE, c.end / RATE].map((s) => Math.round(s * 100) / 100));
+  assert.deepEqual(seconds, [[10.5, 11.5], [13.5, 14.5]]);
+  assert.equal(other.clips.length, 1);
+  assert.equal(pt.editMode, 'EMode_Shuffle');
+  assert.deepEqual(pt.editOptions, options);
+});
+
+test('strip_silence undoes back to the last good check when a group is cut too', async () => {
+  const { pt, vox, other } = stripSetup();
+  pt.editGroup = ['Vox', 'Other'];
+  other.clips = [{ name: 'other', start: 9 * RATE, end: 12 * RATE }];
+  const r = await pt.call('strip_silence', { ...strip, dry_run: false });
+  assert.ok(r.isError);
+  assert.match(r.text, /Stopped after 0 of 3 cuts.*were undone/);
+  assert.deepEqual([vox.clips.length, other.clips.length], [1, 1]);
+  assert.equal(pt.log.filter((c) => c === 'Clear').length, 1);
+
+  // The group's other track is out of reach of the first cut, so only a later check can see it.
+  other.clips = [{ name: 'other', start: 14.6 * RATE, end: 14.9 * RATE }];
+  const later = await pt.call('strip_silence', { ...strip, dry_run: false });
+  assert.match(later.text, /Stopped after 1 of 3 cuts.*were undone/);
+  assert.equal(other.clips.length, 1);
+  assert.equal(vox.clips.length, 1);
+});
+
+test('strip_silence skips a clip whose length differs from its source', async () => {
+  const { pt, vox } = stripSetup();
+  vox.clips[0].end += 100;
+  assert.match((await pt.call('strip_silence', strip)).text, /No silence to remove[\s\S]*length differs/);
+});
+
 test('names are cleaned and numbered', () => {
   assert.equal(cleanName('Vox.dup1.03'), 'Vox');
   assert.equal(cleanName('Gtr copy 2.wav'), 'Gtr');
@@ -134,6 +184,27 @@ test('instruments are recognised', () => {
   };
   for (const [name, instrument] of Object.entries(expected)) assert.equal(matchRule(name, [])?.name, instrument, name);
   assert.equal(matchRule('Audio 1_03', []), null);
+});
+
+test('strip_silence sends no undo for a clear that did nothing', async () => {
+  const { pt, vox } = stripSetup();
+  pt.undoStack = ['an earlier edit'];
+  pt.locked = ['Vox'];
+  const r = await pt.call('strip_silence', { ...strip, dry_run: false });
+  assert.match(r.text, /cleared no audio, so nothing was undone/);
+  assert.deepEqual(pt.undoStack, ['an earlier edit']);
+  assert.equal(vox.clips.length, 1);
+});
+
+test('strip_silence listens to both channels of a stereo clip', async () => {
+  const pt = new FakeProTools();
+  const dir = folder();
+  const track = pt.add('V');
+  pt.addClip(track, writeWav(path.join(dir, 'V.L.wav'), 4, [(t) => (t < 1 ? 0.5 : 0)]), 0, 4 * RATE, 0, 'V.L');
+  assert.match((await pt.call('strip_silence', { ...strip, track_names: ['V'] })).text, /only one of its channels/);
+  pt.addClip(track, writeWav(path.join(dir, 'V.R.wav'), 4, [(t) => (t < 3 ? 0.5 : 0)]), 0, 4 * RATE, 0, 'V.R');
+  track.clips.pop();
+  assert.match((await pt.call('strip_silence', { ...strip, track_names: ['V'] })).text, /1 ranges[\s\S]*samples 144000–192000/);
 });
 
 test('import_stems goes on without a bus it cannot create, and keeps files Pro Tools did not copy', async () => {
