@@ -153,6 +153,115 @@ test('buses are routed to by name only when their id is known', async () => {
   assert.match((await pt.call('create_bus', { name: 'Old Bus' })).text, /already exists/);
 });
 
+/** Main output, two unused stereo buses, a mono bus, and a folder's bus further on whose pair comes last. */
+function withPaths(): FakeProTools {
+  const pt = new FakeProTools();
+  pt.buses = [];
+  const stereo = (first: number, names: string[], pair: number) => {
+    for (let i = 0; i < 3; i++) pt.paths.set(`0x${(first + i).toString(16)}`, { names, master: i === pair ? 'TFormat_Stereo' : 'TFormat_Mono' });
+  };
+  pt.paths.set('0x301', { names: [], master: 'TFormat_Stereo' });
+  stereo(0x304, ['Bus 1-2', 'Bus 1', 'Bus 2'], 0);
+  stereo(0x307, ['Bus 3-4', 'Bus 3', 'Bus 4'], 0);
+  pt.paths.set('0x30a', { names: ['Talk'], master: 'TFormat_Mono' });
+  stereo(0x350, ['Spare Folder'], 2);
+  stereo(0x353, ['Used'], 2);
+  pt.add('A', { output: ['0x301'] });
+  pt.add('B', { output: ['0x355'] });
+  pt.selected = ['B'];
+  return pt;
+}
+
+test('find_buses finds the whole of each unused bus, and leaves the session as it was', async () => {
+  const pt = withPaths();
+  const before = pt.state();
+  const r = await pt.call('find_buses');
+  assert.equal(r.isError, false, r.text);
+  for (const line of ['Bus 1-2 (stereo, id 0x304)', 'Bus 3-4 (stereo, id 0x307)', 'Talk (mono, id 0x30a)', 'Spare Folder (stereo, id 0x352)']) assert.ok(r.text.includes(line), r.text);
+  assert.match(r.text, /could not be told: Used\./);
+  assert.deepEqual([pt.state(), pt.selected], [before, ['B']]);
+  assert.equal((await pt.call('route_track_output', { action: 'assign', track_names: ['A'], bus_name: 'Spare Folder' })).isError, false);
+  assert.deepEqual(pt.tracks[0].output, ['0x352']);
+  assert.match((await pt.call('find_buses', { names: ['Spare Folder'] })).text, /id 0x352/, 'a bus found before is known when it is in use');
+});
+
+test('find_buses does not take one side of a bus for the whole when it starts there', async () => {
+  const pt = withPaths();
+  const create = pt.sendRequest.bind(pt);
+  pt.sendRequest = async (id: number, body: any) => {
+    const response = await create(id, body);
+    // New tracks go to the folder's bus, so that no output leads to the start.
+    for (const t of pt.tracks.filter((x) => x.name === 'MCP bus search' && x.output[0] === '0x301' && !body?.signalpath_ids)) t.output = ['0x355'];
+    return response;
+  };
+  pt.tracks[0].output = ['0x352'];
+  const r = await pt.call('find_buses', { names: ['Bus 3-4', 'Bus 1'] });
+  assert.ok(r.text.includes('Bus 3-4 (stereo, id 0x307)') && r.text.includes('Bus 1-2 (stereo, id 0x304)'), r.text);
+  assert.match(r.text, /"Bus 1" is one side of "Bus 1-2"/);
+});
+
+test('find_buses leaves out a bus that something else starts using', async () => {
+  const pt = withPaths();
+  const send = pt.sendRequest.bind(pt);
+  pt.sendRequest = async (id: number, body: any) => {
+    // Just before the ids of Bus 3-4 are tried, the user routes A to Bus 1-2.
+    if (body?.signalpath_ids?.[0] === '0x307') pt.tracks[0].output = ['0x304'];
+    return send(id, body);
+  };
+  const r = await pt.call('find_buses');
+  assert.ok(r.text.includes('Bus 3-4 (stereo, id 0x307)') && !r.text.includes('Bus 1-2 (stereo'), r.text);
+  assert.match(r.text, /could not be told: .*Bus 1-2/);
+});
+
+test('an id that leads elsewhere is noticed, and the output put back', async () => {
+  const pt = withPaths();
+  await pt.call('find_buses', { names: ['Bus 3-4'] });
+  pt.paths.set('0x307', { names: ['Other'], master: 'TFormat_Stereo' });
+  const before = pt.state();
+  const r = await pt.call('route_track_output', { action: 'assign', track_names: ['A'], bus_name: 'Bus 3-4' });
+  assert.ok(r.isError);
+  assert.match(r.text, /did not come into use/);
+  assert.equal(pt.state(), before);
+  assert.match((await pt.call('route_track_output', { action: 'assign', track_names: ['A'], bus_name: 'Bus 3-4' })).text, /find_buses/);
+});
+
+test('find_buses passes on a refusal that is not about the id, and checks its names', async () => {
+  const pt = withPaths();
+  const before = pt.state();
+  pt.failing.set('SetTrackMainOutputAssignments', 'busy');
+  assert.match((await pt.call('find_buses')).text, /busy/);
+  assert.equal(pt.state(), before);
+  assert.match((await pt.call('find_buses', { names: 'Bus 3-4' })).text, /must be a list/);
+});
+
+test('find_buses stops at the names asked for, and says what it did not find', async () => {
+  const pt = withPaths();
+  const r = await pt.call('find_buses', { names: ['Bus 1-2'] });
+  assert.equal(r.isError, false, r.text);
+  assert.ok(r.text.includes('0x304') && !r.text.includes('Bus 3-4'), r.text);
+  const used = pt.log.length;
+  assert.match((await pt.call('find_buses', { names: ['Used'] })).text, /like_track/);
+  assert.ok(!pt.log.slice(used).includes('CreateNewTracks'), 'nothing to search for');
+  const missing = await pt.call('find_buses', { names: ['Nope'] });
+  assert.ok(missing.isError);
+  assert.match(missing.text, /Not found: Nope/);
+});
+
+test('find_buses reports a temporary track it could not delete, and deletes it when the search fails', async () => {
+  const pt = withPaths();
+  pt.failing.set('DeleteTracks', 'busy');
+  const r = await pt.call('find_buses', { names: ['Bus 1-2'] });
+  assert.ok(r.isError);
+  assert.match(r.text, /"MCP bus search" may be left in the session; delete them: .*busy/);
+  const other = withPaths();
+  other.failing.set('GetTrackMainOutputAssignments', 'no');
+  const before = other.state();
+  assert.ok((await other.call('find_buses')).isError);
+  assert.equal(other.state(), before);
+  const locked = new FakeProTools('none');
+  assert.match((await locked.call('find_buses')).text, /track_structure/);
+});
+
 test('a snapshot is refused for another session', async () => {
   const pt = new FakeProTools();
   await pt.call('snapshot_tracks', { label: 'x' });

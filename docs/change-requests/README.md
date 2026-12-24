@@ -36,7 +36,7 @@ what has been verified against a running Pro Tools.
 | [CR22](cr22-import-stems.md) | Build a session from a folder of stems | Implemented in `9a40841` |
 | [CR23](cr23-strip-silence.md) | Strip silence | Implemented in `7066b98` |
 | [CR24](cr24-clean-up-names.md) | Clean up track names | Implemented in `3d14b21` |
-| [CR25](cr25-buses.md) | Create buses, and route to them by name | Implemented in `f21be80`, refused by Pro Tools |
+| [CR25](cr25-buses.md) | Create buses, and route to them by name | Implemented in `f21be80`; Pro Tools refuses to create, finding existing buses works |
 | [CR26](cr26-import-session-tracks.md) | Import tracks from another session | Implemented in `d6e92ae` |
 | [CR27](cr27-organize-tracks.md) | Name, colour and route existing tracks in one call | Implemented in `c990980` |
 | [CR28](cr28-outside-ptsl.md) | What stays out of reach without driving the GUI | Recorded |

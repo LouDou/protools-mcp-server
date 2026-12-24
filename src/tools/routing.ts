@@ -1,6 +1,7 @@
-import { createBus } from '../buses.js';
+import { Bus, createBus, findBuses } from '../buses.js';
 import { PTSLClient } from '../grpc/client.js';
-import { ToolResult, errorText, failure, success } from './support.js';
+import { PermissionGroup } from '../grpc/commands.js';
+import { ToolResult, errorText, failure, requirePermissions, success } from './support.js';
 
 export const routingTools = [
   {
@@ -17,10 +18,24 @@ export const routingTools = [
       required: ['name'],
     },
   },
+  {
+    name: 'find_buses',
+    description:
+      'Look up the ids of buses that exist in the session, including the default ones nothing uses, so route_track_output, organize_tracks and import_stems can send tracks to them by name until the session is closed. ' +
+      'It works by routing an empty temporary track to each signal path in turn and seeing which bus appears, then deletes the track; it adds steps to the undo history and takes up to about 40 seconds. ' +
+      'Finds mono and stereo buses. A bus that is already in use cannot be looked up: use like_track with a track routed to it. Requires `track_structure`.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        names: { type: 'array', items: { type: 'string' }, description: 'Names to look for, such as "Bus 3-4"; the search stops when all are found (default: every bus)' },
+      },
+    },
+  },
 ];
 
-export async function handleRoutingTool(_toolName: string, args: any, client: PTSLClient): Promise<ToolResult> {
+export async function handleRoutingTool(toolName: string, args: any, client: PTSLClient): Promise<ToolResult> {
   try {
+    if (toolName === 'find_buses') return await findBusesTool(client, args);
     if (!args.name) return failure('Provide a name for the bus.');
     const format = args.format || 'SFormat_Stereo';
     if (client.getSchema().enumNumber('StemFormat', format) === undefined) {
@@ -31,4 +46,24 @@ export async function handleRoutingTool(_toolName: string, args: any, client: PT
   } catch (error) {
     return failure(errorText(error));
   }
+}
+
+async function findBusesTool(client: PTSLClient, args: any): Promise<ToolResult> {
+  requirePermissions(client, 'looking up buses with a temporary track', [PermissionGroup.TRACK_STRUCTURE]);
+  const names: string[] = args.names ?? [];
+  if (!Array.isArray(names) || names.some((n) => typeof n !== 'string' || !n)) return failure('names must be a list of bus names.');
+  const { found, unresolved, stopped, problems } = await findBuses(client, names);
+  const partOf = (name: string): Bus | undefined => found.find((b) => b.name !== name && b.names?.includes(name));
+  const unusable = names.filter((n) => !found.some((b) => b.name === n));
+  const absent = unusable.filter((n) => !partOf(n) && !unresolved.includes(n));
+  const lines = [
+    found.length ? `Buses that can be used by name until the session is closed (${found.length}):` : 'No bus was found.',
+    ...found.map((b) => `- ${b.name} (${b.format.replace('SFormat_', '').toLowerCase()}, id ${b.id})`),
+    ...(unresolved.length ? ['', `Exist, but their ids could not be told: ${unresolved.join(', ')}. For a bus in use, use like_track with a track routed to it.`] : []),
+    ...unusable.filter(partOf).map((n) => `"${n}" is one side of "${partOf(n)!.name}", and cannot be routed to by name.`),
+    ...(absent.length ? ['', `Not found: ${absent.join(', ')}`] : []),
+    ...(stopped ? ['', stopped] : []),
+    ...problems.map((p) => `Problem: ${p}`),
+  ];
+  return problems.length || unusable.length ? failure(lines.join('\n')) : success(lines.join('\n'));
 }

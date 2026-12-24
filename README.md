@@ -386,7 +386,7 @@ Here are some things you can ask Claude to do with your Pro Tools session:
 
 ## Available Tools
 
-The MCP server provides 61 tools across multiple categories:
+The MCP server provides 62 tools across multiple categories:
 
 ### Session Management
 - **get_session_info** - Get current session name, path, and sample rate
@@ -404,7 +404,8 @@ The MCP server provides 61 tools across multiple categories:
 - **rename_track** - Rename a track (and its target playlist)
 - **delete_tracks** - Delete tracks, optionally discarding alternate playlists so their names can be reused
 - **set_track_color**, **set_track_height**, **route_track_output** - Track appearance and routing; outputs by bus name or "like this track"
-- **create_bus** - Create a bus that tracks can then be routed to by name
+- **create_bus** - Create a bus that tracks can then be routed to by name (Pro Tools 2025.10 and 2026.4 refuse)
+- **find_buses** - Look up the session's existing mono and stereo buses, so tracks can be routed to them by name
 - **organize_tracks** - Rename, colour, resize and route several tracks in one call
 - **clean_up_names** - Remove ".dup1", ".01", " copy" and file endings, numbering duplicates
 - **snapshot_tracks** / **restore_tracks** - Save and restore names, mutes, solos, solo safe, heights, colours and outputs
@@ -554,6 +555,7 @@ Pro Tools Application
 - ⚠️ Some advanced Pro Tools features not yet exposed via PTSL
 - ⚠️ `analyze_audio` requires external dependencies (ffmpeg, aubio)
 - ⚠️ Tempo, meter, edit groups, pans, sends, plug-ins and track presets cannot be set over PTSL
+- ⚠️ Edits made over PTSL ignore edit groups, and PTSL does not show which tracks a group holds: only the tracks named are changed
 - ⚠️ Raw audio delivery limited to 10 seconds due to MCP message size constraints
 
 ### Potential Future Enhancements

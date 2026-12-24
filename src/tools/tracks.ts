@@ -1,8 +1,8 @@
 import { PTSLClient } from '../grpc/client.js';
 import { CommandId } from '../grpc/commands.js';
-import { rememberedBus } from '../buses.js';
+import { forgetBus, rememberedBus, sourceNames } from '../buses.js';
 import { trackOutput } from '../snapshots.js';
-import { isFolderTrack } from './support.js';
+import { isFolderTrack, sendStep } from './support.js';
 
 /**
  * Track management MCP tools
@@ -229,15 +229,15 @@ export const trackTools = [
   {
     name: 'route_track_output',
     description:
-      'Get, assign, or clear a track\'s main output assignment. action="assign" takes one of bus_name (a bus made with create_bus), like_track (copy another track\'s output) or signalpath_ids. ' +
-      'PTSL does not link the name of an existing bus to its id, so for a bus made in Pro Tools use like_track with a track already routed to it.',
+      'Get, assign, or clear a track\'s main output assignment. action="assign" takes one of bus_name (a bus found with find_buses or made with create_bus), like_track (copy another track\'s output) or signalpath_ids. ' +
+      'For a bus that is already in use, use like_track with a track routed to it; for one that is not, run find_buses first.',
     inputSchema: {
       type: 'object',
       properties: {
         action: { type: 'string', enum: ['get', 'assign', 'clear'], description: 'Operation to perform' },
         track_names: { type: 'array', items: { type: 'string' }, description: 'Target tracks' },
         signalpath_ids: { type: 'array', items: { type: 'string' }, description: 'assign: output signal path ids' },
-        bus_name: { type: 'string', description: 'assign: a bus created with create_bus in this session' },
+        bus_name: { type: 'string', description: 'assign: a bus found with find_buses, or made with create_bus, since the session was opened' },
         like_track: { type: 'string', description: 'assign: use the same output as this track' },
       },
       required: ['action', 'track_names'],
@@ -882,7 +882,7 @@ async function setTrackHeight(client: PTSLClient, trackNames: string[], height: 
   }
 }
 
-/** The signal path ids an output is described by: explicit ids, a bus made by create_bus, or another track's output. */
+/** The signal path ids an output is described by: explicit ids, a bus whose id is known by name, or another track's output. */
 export async function resolveOutput(
   client: PTSLClient, output: { signalpath_ids?: string[]; bus_name?: string; like_track?: string }
 ): Promise<string[]> {
@@ -899,6 +899,29 @@ export async function resolveOutput(
     return ids;
   }
   return output.signalpath_ids!;
+}
+
+/** Give tracks a main output. One given by bus name is checked, and taken back if that bus does not come into use. */
+export async function assignOutput(
+  client: PTSLClient, trackNames: string[], output: { signalpath_ids?: string[]; bus_name?: string; like_track?: string }
+): Promise<void> {
+  const ids = await resolveOutput(client, output);
+  const before: { id: string; output: string[] }[] = [];
+  if (output.bus_name) {
+    for (const track of (await fetchTracks(client)).filter((t) => trackNames.includes(t.name))) {
+      before.push({ id: track.id, output: await trackOutput(client, track.id) });
+    }
+  }
+  await sendStep(client, 'SetTrackMainOutputAssignments', CommandId.SetTrackMainOutputAssignments, { track_names: trackNames, signalpath_ids: ids });
+  if (!output.bus_name || (await sourceNames(client, 'EMSType_Bus')).includes(output.bus_name)) return;
+
+  await forgetBus(client, output.bus_name);
+  for (const track of before) {
+    await (track.output.length
+      ? sendStep(client, 'Restoring the output', CommandId.SetTrackMainOutputAssignments, { track_ids: [track.id], signalpath_ids: track.output })
+      : sendStep(client, 'Restoring the output', CommandId.ClearTrackMainOutputAssignments, { track_ids: [track.id] }));
+  }
+  throw new Error(`Bus "${output.bus_name}" did not come into use, so its id is out of date and the outputs were put back. Run find_buses again.`);
 }
 
 async function routeTrackOutput(client: PTSLClient, args: any) {
@@ -923,12 +946,7 @@ async function routeTrackOutput(client: PTSLClient, args: any) {
       return { content: [{ type: 'text', text: `Cleared output on ${trackNames.length} track(s): ${trackNames.join(', ')}` }] };
     }
     if (action === 'assign') {
-      const signalpathIds = await resolveOutput(client, args);
-      const response = await client.sendRequest(CommandId.SetTrackMainOutputAssignments, {
-        track_names: trackNames,
-        signalpath_ids: signalpathIds,
-      });
-      if (response.header?.status === 'Failed') return ptslError('Failed to assign output', response);
+      await assignOutput(client, trackNames, args);
       return { content: [{ type: 'text', text: `Assigned output on ${trackNames.length} track(s): ${trackNames.join(', ')}` }] };
     }
     return { content: [{ type: 'text', text: `Unknown action "${action}". Use get, assign, or clear.` }], isError: true };

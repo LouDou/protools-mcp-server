@@ -71,7 +71,7 @@ export const stemTools = [
         },
         position: { type: 'string', description: 'Where every file starts: samples, timecode, min:secs or bars|beats (default: session start)' },
         create_folders: { type: 'string', enum: ['basic', 'routing', 'no'], description: 'Kind of folder to make when one is missing (default basic)' },
-        create_buses: { type: 'boolean', description: 'Create output buses that do not exist, in stereo (default true)' },
+        create_buses: { type: 'boolean', description: 'Create output buses that are not known, in stereo (default true). Run find_buses first for buses the session already has' },
         use_rules: { type: 'boolean', description: 'Apply the rules file (default true)' },
         rules_path: { type: 'string', description: 'Rules file to use instead of ~/.protools-mcp/rules.json' },
         dry_run: { type: 'boolean', description: 'Return the plan only (default true)' },
@@ -258,9 +258,9 @@ async function planImport(client: PTSLClient, args: any): Promise<ImportPlan> {
     for (const bus of buses) {
       if (await findRememberedBus(client, bus)) continue;
       if (known.includes(bus)) {
-        throw new Error(`Bus "${bus}" exists, but PTSL gives no id for a bus this server did not create. Use like_track with a track already routed to it.`);
+        throw new Error(`Bus "${bus}" is in use, but its id is not known. Use like_track with a track already routed to it.`);
       }
-      if (args.create_buses === false) throw new Error(`There is no bus named "${bus}".`);
+      if (args.create_buses === false) throw new Error(`The id of a bus named "${bus}" is not known. Look it up with find_buses.`);
       newBuses.push(bus);
     }
   }

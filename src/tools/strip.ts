@@ -218,7 +218,7 @@ async function stripSilence(client: PTSLClient, args: any): Promise<ToolResult> 
       await sendStep(client, 'Clear', CommandId.Clear);
       completed++;
       if (sent !== 1 && sent % CHECK_EVERY !== 0 && sent !== cuts.length) continue;
-      if (!(await holds(sent))) throw new Error('the timeline was not as expected (an edit group can do this)');
+      if (!(await holds(sent))) throw new Error('the timeline was not as expected');
       checked = sent;
     }
   } catch (error) {

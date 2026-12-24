@@ -1,7 +1,7 @@
 import { PTSLClient } from './grpc/client.js';
 import { CommandId } from './grpc/commands.js';
 import { errorText, sendStep } from './tools/support.js';
-import { resolveColor, resolveOutput } from './tools/tracks.js';
+import { assignOutput, resolveColor } from './tools/tracks.js';
 
 /** Appearance and routing that import_stems and organize_tracks give a track. */
 export interface TrackSettings {
@@ -14,7 +14,7 @@ export interface TrackSettings {
 export const TRACK_SETTINGS_SCHEMA = {
   color: { type: 'string', description: 'Curated name (red, blue, ...) or hex' },
   height: { type: 'string', description: 'THeight_Micro, _Mini, _Small, _Medium, _Large, _Jumbo or _Extreme' },
-  output_bus: { type: 'string', description: 'Send the main output to this bus (one made with create_bus)' },
+  output_bus: { type: 'string', description: 'Send the main output to this bus (one found with find_buses or made with create_bus)' },
   like_track: { type: 'string', description: 'Use the same main output as this track' },
 };
 
@@ -45,10 +45,7 @@ export async function applySettings(client: PTSLClient, name: string, settings: 
     await attempt('height', () => sendStep(client, 'SetTrackHeight', CommandId.SetTrackHeight, { track_names: [name], height: settings.height }));
   }
   if (settings.output_bus || settings.like_track) {
-    await attempt('output', async () => sendStep(client, 'SetTrackMainOutputAssignments', CommandId.SetTrackMainOutputAssignments, {
-      track_names: [name],
-      signalpath_ids: await resolveOutput(client, { bus_name: settings.output_bus, like_track: settings.like_track }),
-    }));
+    await attempt('output', () => assignOutput(client, [name], { bus_name: settings.output_bus, like_track: settings.like_track }));
   }
   return problems;
 }

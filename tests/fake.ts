@@ -58,6 +58,8 @@ export class FakeProTools extends PTSLClient {
   clipList: any[] = [];
   files: { file_id: string; path: string }[] = [];
   buses: { id: string; name: string }[] = [{ id: '0xold', name: 'Old Bus' }];
+  /** Numbered signal paths. When there are any, no other id can be assigned. A bus is listed only while a track is routed to it. */
+  paths = new Map<string, { names: string[]; master?: string }>();
   markers: any[] = [];
   log: string[] = [];
   /** Commands that fail, with their message. */
@@ -151,7 +153,8 @@ export class FakeProTools extends PTSLClient {
   }
 
   private openings = 0;
-  getOpening(): string { return String(this.openings); }
+  private readonly token = Math.random();
+  getOpening(): string { return `${this.token}-${this.openings}`; }
 
   private async run(command: string, b: any): Promise<any> {
     if (['CloseSession', 'OpenSession', 'CreateSession'].includes(command)) this.openings++;
@@ -184,11 +187,20 @@ export class FakeProTools extends PTSLClient {
       case 'SetTrackColor': for (const t of this.find(b)) t.color = this.palette[b.color_index - 1]; return {};
       case 'GetColorPalette': return { color_list: this.palette };
       case 'GetTrackMainOutputAssignments': return { signalpath_ids: this.find(b).flatMap((t) => t.output) };
-      case 'SetTrackMainOutputAssignments': for (const t of this.find(b)) t.output = b.signalpath_ids; return {};
+      case 'SetTrackMainOutputAssignments':
+        if (this.paths.size) {
+          for (const id of b.signalpath_ids) {
+            const target = this.paths.get(id);
+            if (!target) throw new Error(`Signal path with ID ${id} does not exist`);
+            if (this.find(b).some((t) => t.type === 'TType_Master' && t.format !== target.master)) throw new Error('An internal Pro Tools application error was encountered');
+          }
+        }
+        for (const t of this.find(b)) t.output = b.signalpath_ids; return {};
       case 'ClearTrackMainOutputAssignments': for (const t of this.find(b)) t.output = []; return {};
       case 'GetExportMixSourceList':
         if (b.type === 'EMSType_Renderer') throw new Error('no renderer');
-        return { source_list: b.type === 'EMSType_Bus' ? this.buses.map((x) => x.name) : b.type === 'EMSType_Output' ? ['Main Out'] : [] };
+        return { source_list: b.type === 'EMSType_Bus' ? [...new Set([...this.buses.map((x) => x.name), ...this.tracks.flatMap((t) => t.output.flatMap((id) => this.paths.get(id)?.names ?? []))])] : b.type === 'EMSType_Output' ? ['Main Out'] : [] };
+      case 'DeleteTracks': { const gone = this.find(b); this.tracks = this.tracks.filter((t) => !gone.includes(t)); return {}; }
       case 'CreateSignalPath': {
         const bus = { id: `0xb${this.nextId++}`, name: b.signalpath_name };
         this.buses.push(bus);
@@ -201,7 +213,7 @@ export class FakeProTools extends PTSLClient {
         track.name = b.new_name; return {};
       }
       case 'CreateNewTracks': {
-        const track = this.add(b.track_name, { type: b.track_type, format: b.track_format, parent: b.insertion_point_track_name ?? '' });
+        const track = this.add(b.track_name, { type: b.track_type, format: b.track_format, ...(this.paths.size ? { output: ['0x301'] } : {}), parent: b.insertion_point_track_name ?? '' });
         return { created_track_names: [track.name], created_track_ids: [track.id] };
       }
       case 'Import': {
