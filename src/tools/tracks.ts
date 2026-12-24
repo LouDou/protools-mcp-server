@@ -1,5 +1,6 @@
 import { PTSLClient } from '../grpc/client.js';
 import { CommandId } from '../grpc/commands.js';
+import { isFolderTrack } from './support.js';
 
 /**
  * Track management MCP tools
@@ -512,11 +513,6 @@ function ptslError(label: string, response: any) {
     content: [{ type: 'text', text: `${label}: ${errorMessages}` }],
     isError: true,
   };
-}
-
-/** Folder track types, in both the current and the pre-2025.06 spelling. */
-function isFolderTrack(track: any): boolean {
-  return /^(TType|TT)_(Basic|Routing)Folder$/.test(String(track?.type ?? ''));
 }
 
 async function fetchTracks(client: PTSLClient): Promise<any[]> {

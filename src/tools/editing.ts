@@ -1,5 +1,6 @@
 import { PTSLClient } from '../grpc/client.js';
 import { CommandId, PermissionGroup } from '../grpc/commands.js';
+import { ToolResult, failure, sendStep } from './support.js';
 
 /**
  * Editing operation MCP tools
@@ -298,26 +299,6 @@ async function getTimelineSelection(client: PTSLClient, locationType: string) {
     };
   }
 }
-
-/** Send a request and throw if Pro Tools reports failure, labelled with the step. */
-async function sendStep(client: PTSLClient, step: string, commandId: number, body: any = {}): Promise<any> {
-  const response = await client.sendRequest(commandId, body);
-  if (response.header?.status === 'Failed') {
-    let messages = 'Unknown error';
-    try {
-      const errorData = JSON.parse(response.response_error_json || '{}');
-      messages = errorData.errors?.map((e: any) => e.command_error_message).join(', ') || messages;
-    } catch {
-      /* keep default */
-    }
-    throw new Error(`${step} failed: ${messages}`);
-  }
-  return response;
-}
-
-type ToolResult = { content: { type: string; text: string }[]; isError?: boolean };
-
-const failure = (text: string): ToolResult => ({ content: [{ type: 'text', text }], isError: true });
 
 /** Parse whole-sample start/end arguments. */
 function sampleRange(args: any): { inTime: bigint; outTime: bigint } | string {

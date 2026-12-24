@@ -54,6 +54,7 @@ export enum CommandId {
   // Track Properties
   SetTrackMuteState = 85,
   SetTrackSoloState = 86,
+  SetTrackSoloSafeState = 87,
   SetTrackRecordEnableState = 88,
   SetTrackColor = 153,
   SetTrackHeight = 160,
@@ -78,6 +79,7 @@ export enum CommandId {
 
   // Edit Tools
   GetEditMode = 74,
+  SetEditMode = 75,
   GetEditTool = 76,
   SetEditTool = 77,
   GetEditModeOptions = 79,
@@ -108,11 +110,14 @@ export enum CommandId {
 
   // Import
   Import = 2,
+  ImportAudioToClipList = 123,
+  SpotClipsByID = 124,
   GetTimeAsType = 118,
 
   // Export
   ExportClipsAsFiles = 10,
   ExportMix = 28,
+  GetExportMixSourceList = 128,
   ExportSessionInfoAsText = 30,
 
   // File Operations
