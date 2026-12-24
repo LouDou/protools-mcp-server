@@ -464,3 +464,19 @@ test('after a reset, a different session is only written to once someone has loo
   await handleToolCall('get_session_info', {}, client);
   await client.sendRequest(CommandId.Clear);
 });
+
+test('a session closed while it is being looked at is neither saved nor accepted', async () => {
+  const pt = new FakeProTools();
+  pt.add('A');
+  const send = pt.sendRequest.bind(pt);
+  let opening = 'first';
+  pt.getOpening = () => opening;
+  pt.sendRequest = async (id: number, body: any) => {
+    if (id === CommandId.GetTrackMainOutputAssignments) opening = 'second';
+    return send(id, body);
+  };
+  assert.match((await pt.call('snapshot_tracks', { label: 'midway' })).text, /none was saved/);
+  assert.match((await pt.call('restore_tracks', { label: 'midway' })).text, /No snapshot/);
+  assert.equal(pt.confirmSession('Song', 'first'), false);
+  assert.equal(pt.confirmSession('Song', 'second'), true);
+});

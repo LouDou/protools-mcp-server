@@ -95,12 +95,10 @@ export async function waitForSession(
   client: PTSLClient, wanted: (session: OpenSession) => boolean, attempts = 60
 ): Promise<OpenSession | null> {
   for (let attempt = 0; attempt < attempts; attempt++) {
+    const opening = client.getOpening();
     // Queries can fail while a session is loading.
     const session = await openSession(client).catch(() => null);
-    if (session && wanted(session)) {
-      client.confirmSession(session.name);
-      return session;
-    }
+    if (session && wanted(session) && client.confirmSession(session.name, opening)) return session;
     await sleep(500);
   }
   return null;

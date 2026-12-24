@@ -68,6 +68,7 @@ export async function trackOutput(client: PTSLClient, trackId: string): Promise<
 
 export async function takeSnapshot(client: PTSLClient, label: string, withOutputs: boolean): Promise<Snapshot> {
   const file = snapshotFile(label);
+  const opening = client.getOpening();
   const session = await requireSession(client);
   const tracks: TrackState[] = [];
   for (const track of await listTracks(client)) {
@@ -82,8 +83,11 @@ export async function takeSnapshot(client: PTSLClient, label: string, withOutput
     }
     tracks.push(state);
   }
+  if (client.getOpening() !== opening) {
+    throw new Error('The session or its connection was closed while the snapshot was being taken, so none was saved. Check that the right session is open and try again.');
+  }
   const snapshot: Snapshot = {
-    label, created: new Date().toISOString(), session_name: session.name, session_path: session.path, opening: client.getOpening(), tracks,
+    label, created: new Date().toISOString(), session_name: session.name, session_path: session.path, opening, tracks,
   };
   fs.mkdirSync(snapshotDir(), { recursive: true });
   fs.writeFileSync(file, JSON.stringify(snapshot, null, 2));

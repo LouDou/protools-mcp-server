@@ -446,10 +446,16 @@ export class PTSLClient {
     }
   }
 
-  /** Accept the open session as the intended one, whatever was open before. */
-  confirmSession(name: string): void {
+  /**
+   * Accept the open session as the intended one, whatever was open before.
+   * `opening` is getOpening() from before the session was looked at: false, and
+   * nothing is accepted, if it may have been closed since.
+   */
+  confirmSession(name: string, opening: string): boolean {
+    if (opening !== this.getOpening()) return false;
     this.lastKnownSessionName = name;
     this.sessionUnverified = false;
+    return true;
   }
 
   /** The session may have been closed or changed: block writes until it is verified. */

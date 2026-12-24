@@ -126,13 +126,14 @@ export async function handleSessionTool(
  */
 async function getSessionInfo(client: PTSLClient) {
   try {
+    const opening = client.getOpening();
     // Get session name
     const nameResponse = await client.sendRequest(CommandId.GetSessionName);
     const pathResponse = await client.sendRequest(CommandId.GetSessionPath);
     const sampleRateResponse = await client.sendRequest(CommandId.GetSessionSampleRate);
 
     // The caller sees which session this is, so writes are allowed again after a reset.
-    if (nameResponse.response_body?.session_name) client.confirmSession(nameResponse.response_body.session_name);
+    if (nameResponse.response_body?.session_name) client.confirmSession(nameResponse.response_body.session_name, opening);
 
     const sessionInfo = {
       name: nameResponse.response_body?.session_name || 'Unknown',
@@ -177,6 +178,7 @@ async function getSessionOverview(client: PTSLClient) {
     }
 
     // Gather all session information in parallel
+    const opening = client.getOpening();
     const [
       nameResponse,
       pathResponse,
@@ -206,7 +208,7 @@ async function getSessionOverview(client: PTSLClient) {
     ]);
 
     // The caller sees which session this is, so writes are allowed again after a reset.
-    if (nameResponse.response_body?.session_name) client.confirmSession(nameResponse.response_body.session_name);
+    if (nameResponse.response_body?.session_name) client.confirmSession(nameResponse.response_body.session_name, opening);
 
     // Parse responses
     const sessionName = nameResponse.response_body?.session_name || 'Unknown';

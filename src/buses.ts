@@ -50,6 +50,7 @@ export async function rememberedBus(client: PTSLClient, name: string): Promise<B
 }
 
 export async function createBus(client: PTSLClient, name: string, format: string): Promise<Bus> {
+  const opening = client.getOpening();
   const session = await requireSession(client);
   if ((await sourceNames(client, 'EMSType_Bus')).includes(name)) {
     throw new Error(`A bus named "${name}" already exists.`);
@@ -70,7 +71,7 @@ export async function createBus(client: PTSLClient, name: string, format: string
   }
   const info = response.response_body?.signalpath_info;
   if (!info?.id) throw new Error(`Pro Tools did not return an id for bus "${name}".`);
-  const bus: Bus = { id: info.id, name: info.name || name, format, opening: client.getOpening() };
+  const bus: Bus = { id: info.id, name: info.name || name, format, opening };
 
   const buses = load();
   const key = sessionKey(session.path);
