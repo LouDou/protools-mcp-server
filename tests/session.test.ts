@@ -83,6 +83,13 @@ test('create_session saves and closes the open one only when allowed', async () 
   assert.equal(pt.open, open);
 });
 
+test('import_session_tracks sends a request the proto accepts', async () => {
+  const pt = new FakeProTools();
+  const file = path.join(home, 'tpl.ptx');
+  fs.writeFileSync(file, '');
+  assert.match((await pt.call('import_session_tracks', { session_path: file })).text, /does not know Import/);
+});
+
 test('instruments are recognised', () => {
   const expected: Record<string, string> = {
     'Kick In': 'Kick', SNRTOP: 'Snare', LEADVOX: 'Lead Vocal', 'Bass Drum 2': 'Kick', BassDI: 'Bass', 'BV Hi L': 'Backing Vocal',

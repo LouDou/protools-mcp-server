@@ -79,6 +79,26 @@ export const stemTools = [
       required: ['files'],
     },
   },
+  {
+    name: 'import_session_tracks',
+    description:
+      'Import all the tracks of another session or template file into the open one. PTSL cannot choose among them. Tempo, meter and markers do not come with them. ' +
+      'Reports the tracks that arrived. Requires `session`.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        session_path: { type: 'string', description: 'Absolute path of the .ptx or .ptxt file' },
+        media: { type: 'string', enum: ['copy', 'link', 'consolidate', 'convert'], description: 'What to do with its audio (default copy)' },
+        playlists: { type: 'string', enum: ['replace', 'overlay', 'none'], description: 'Main playlists: replace what is on matched tracks, overlay it, or import none (default replace)' },
+        match_tracks: { type: 'boolean', description: 'Import onto tracks with the same name; otherwise always make new tracks (default false)' },
+        clips: { type: 'boolean', description: 'Import clips and media (default true)' },
+        clip_gain: { type: 'boolean', description: 'Import clip gain (default true)' },
+        volume_automation: { type: 'boolean', description: 'Import volume automation (default true)' },
+        track_data_preset_path: { type: 'string', description: 'Preset saved from the Import Session Data dialog, choosing which track data to import' },
+      },
+      required: ['session_path'],
+    },
+  },
 ];
 
 const BIT_DEPTHS: Record<string, string> = { 16: 'BDepth_16', 24: 'BDepth_24', 32: 'BDepth_32Float' };
@@ -397,10 +417,52 @@ async function importStems(client: PTSLClient, args: any): Promise<ToolResult> {
   return { ...success(lines.join('\n')), ...(problems.length ? { isError: true } : {}) };
 }
 
+async function importSessionTracks(client: PTSLClient, args: any): Promise<ToolResult> {
+  requirePermissions(client, 'importing session tracks', [PermissionGroup.SESSION]);
+  const source: string = args.session_path ?? '';
+  if (!path.isAbsolute(source) || !/\.ptxt?$/i.test(source) || !fs.existsSync(source)) return failure(`No .ptx or .ptxt file at ${source}.`);
+  const session = await requireSession(client);
+  if (samePath(session.path, source)) return failure('That session is the one that is open.');
+
+  const media: Record<string, string> = {
+    copy: 'AMOptions_CopyFromSourceAudio', link: 'AMOptions_LinkToSourceAudio',
+    consolidate: 'AMOptions_ConsolidateFromSourceAudio', convert: 'AMOptions_ForceToTargetSessionFormat',
+  };
+  const playlists: Record<string, string> = {
+    replace: 'MPOptions_ImportReplaceExistingPlaylists', overlay: 'MPOptions_ImportOverlayNewOnExistingPlaylists', none: 'MPOptions_DoNotImport',
+  };
+  const before = new Set((await listTracks(client)).map((t) => t.id));
+  await sendStep(client, 'Import', CommandId.Import, {
+    session_path: source,
+    import_type: 'IType_Session',
+    session_data: {
+      audio_options: media[args.media ?? 'copy'],
+      video_options: 'VMOptions_LinkToSourceVideo',
+      match_options: args.match_tracks ? 'MTOptions_MatchTracks' : 'MTOptions_ImportAsNewTrack',
+      playlist_options: playlists[args.playlists ?? 'replace'],
+      track_data_to_import: {
+        ...(args.track_data_preset_path ? { track_data_preset_path: args.track_data_preset_path } : {}),
+        clip_gain: args.clip_gain ?? true,
+        clips_and_media: args.clips ?? true,
+        volume_automation: args.volume_automation ?? true,
+      },
+      timecode_mapping_units: 'TCMOptions_MaintainAbsoluteTimeCodeValues',
+    },
+  });
+  const added = (await listTracks(client)).filter((t) => !before.has(t.id));
+  if (added.length === 0 && !args.match_tracks) return failure('Pro Tools reported success, but no new tracks arrived.');
+  return success([
+    `Imported from ${path.basename(source)}: ${added.length} new tracks.`,
+    ...added.map((t) => `- "${t.name}" (${t.type})${t.parent_folder_name ? ` in "${t.parent_folder_name}"` : ''}`),
+    ...(args.match_tracks ? ['Tracks with matching names were imported onto the existing ones, and are not listed.'] : []),
+  ].join('\n'));
+}
+
 export async function handleStemTool(toolName: string, args: any, client: PTSLClient): Promise<ToolResult> {
   try {
     if (toolName === 'create_session') return await createSession(client, args);
-    return await importStems(client, args);
+    if (toolName === 'import_stems') return await importStems(client, args);
+    return await importSessionTracks(client, args);
   } catch (error) {
     return failure(errorText(error));
   }

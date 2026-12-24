@@ -410,6 +410,7 @@ The MCP server provides 36 tools across multiple categories:
 ### Session Setup
 - **create_session** - Create a session, optionally from a template
 - **import_stems** - Import audio files as named, coloured, routed tracks inside folders
+- **import_session_tracks** - Import the tracks of another session
 
 Tools that change many things at once default to `dry_run: true` and return a plan.
 `import_stems` can take folders, colours, heights and output
