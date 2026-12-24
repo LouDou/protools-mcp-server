@@ -386,7 +386,7 @@ Here are some things you can ask Claude to do with your Pro Tools session:
 
 ## Available Tools
 
-The MCP server provides 64 tools across multiple categories:
+The MCP server provides 62 tools across multiple categories:
 
 ### Session Management
 - **get_session_info** - Get current session name, path, and sample rate
@@ -414,8 +414,6 @@ The MCP server provides 64 tools across multiple categories:
 - **create_session** - Create a session, optionally from a template
 - **import_stems** - Import audio files as named, coloured, routed tracks inside folders
 - **import_session_tracks** - Import the tracks of another session
-- **set_up_boxed_groups** - Turn tracks into mix groups: a routing folder `[]Drums` with a sum aux `ΣDrums`, a parallel aux `Para_Drums` and the tracks. Does what PTSL can, and gives a checklist for the rest
-- **check_boxed_groups** - See what is left of that checklist
 
 Tools that change many things at once default to `dry_run: true` and return a plan.
 `import_stems` and `organize_tracks` can take folders, colours, heights and output

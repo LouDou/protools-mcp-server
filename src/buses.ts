@@ -27,7 +27,7 @@ export interface Bus {
 type BusFile = Record<string, Bus[]>;
 
 const busFile = () => path.join(getConfigDir(), 'buses.json');
-export const sessionKey = (sessionPath: string) => sessionPath.replace(/[\\/]+/g, '/').toLowerCase();
+const sessionKey = (sessionPath: string) => sessionPath.replace(/[\\/]+/g, '/').toLowerCase();
 
 function load(): BusFile {
   return fs.existsSync(busFile()) ? JSON.parse(fs.readFileSync(busFile(), 'utf8')) : {};
@@ -126,6 +126,8 @@ export async function forgetBus(client: PTSLClient, name: string): Promise<void>
 
 export interface BusSearch {
   found: Bus[];
+  /** Names in use when the search began: by an output, a send or an input. */
+  inUse: string[];
   /** Names whose ids could not be told: in use before the search, or neither mono nor stereo. */
   unresolved: string[];
   /** Ids that exist, or may, but could not be tried, with the reason. */
@@ -173,7 +175,7 @@ export async function findBuses(client: PTSLClient, wanted: string[]): Promise<B
   const result: BusSearch = {
     found: known.filter((b) => asked(namesOf(b))),
     unresolved: inUse.filter((n) => !isKnown(n) && asked([n])),
-    refused: [], stopped: '', problems: [],
+    inUse, refused: [], stopped: '', problems: [],
   };
   if (wanted.length && wanted.every((w) => inUse.includes(w))) return result;
 
