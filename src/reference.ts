@@ -64,7 +64,7 @@ Use the \`ptsl_command\` tool with these command names. This is a curated select
 - **SelectTracksByName**: Select tracks by name. Pass \`selection_mode: "SMode_Replace"\` explicitly when the selection must be exactly these tracks.
 
 ### Routing / Signal Paths
-- **CreateSignalPath**: Create a bus or renderer signal path. ⚠️ As of Pro Tools 2025.10, \`SPType_Bus\` returns "not yet implemented" — busses must be created manually in I/O Setup.
+- **CreateSignalPath**: Create a bus or renderer signal path. ⚠️ Pro Tools 2025.10 answers \`SPType_Bus\` with "not yet implemented"; whether 2026.4 accepts it is not verified. Where it is refused, create busses in I/O Setup, or use a routing folder, which makes its own.
 - **DeleteSignalPaths**: Delete signal paths
 - **SetTrackMainOutputAssignments**: Assign track output(s) to signal path(s) (multi-output supported)
 - **ClearTrackMainOutputAssignments**: Clear a track's output assignment
@@ -76,7 +76,7 @@ The following have no PTSL command and must be done by hand in PT:
 - **Sends** (pre/post-fader sends on tracks)
 - **Mix/Edit Groups**
 - **Plugin inserts** (loading Xpand!2, EQ, reverb, etc.)
-- **Bus creation** until Avid implements \`SPType_Bus\` server-side
+- **Bus creation** on versions that refuse \`SPType_Bus\` (2025.10 does)
 
 ### Track Properties
 - **SetTrackMuteState**: Mute/unmute tracks
@@ -411,7 +411,7 @@ After several thousand PTSL calls, commands can start failing with messages cont
 - \`TTimebase_None\`
 
 ### SignalPathType (\`signalpath_type\`)
-- \`SPType_Bus\` — internal bus. ⚠️ NOT YET IMPLEMENTED server-side as of PT 2025.10. Returns "Creating signal paths of type 'SPType_Bus' is not yet implemented." Create busses manually in I/O Setup.
+- \`SPType_Bus\` — internal bus. ⚠️ Refused by PT 2025.10, and not verified on 2026.4: "Creating signal paths of type 'SPType_Bus' is not yet implemented." Create busses manually in I/O Setup.
 - \`SPType_RendererBed\`, \`SPType_RendererObject\` — Atmos renderer paths
 - \`SPType_Input\`, \`SPType_Output\` — read-only, returned by queries
 
@@ -536,7 +536,8 @@ PREFER these typed track tools over raw \`ptsl_command\` — their input schemas
 - \`delete_tracks\` — with \`keep_alternate_playlists\` to free names for reuse.
 - \`set_track_color\` — pass \`color_index\` (1-based, verbatim) OR \`color\` (curated name like "red"/"purple", or a hex). Named colors resolve to fixed, consistent palette indices.
 - \`get_color_palette\` — returns parsed entries with the ready-to-use \`color_index\`, RGB, and a hue label.
-- \`set_track_height\`, \`delete_tracks\`, \`route_track_output\` (get/assign/clear main output).
+- \`set_track_height\`, \`delete_tracks\`, \`route_track_output\` (get/assign/clear main output; assign by \`bus_name\`, \`like_track\` or ids).
+- \`create_bus\` — CreateSignalPath, remembering the id. PTSL never gives the id of a bus that already exists: copy it from a routed track with \`like_track\`.
 - \`snapshot_tracks\` / \`restore_tracks\` — Pro Tools does not undo mutes, solos, outputs or heights. Take a snapshot before changing them.
 - \`analyze_audio_files\` — level, fake stereo, tempo and key of files on disk.
 Use raw \`ptsl_command\` only for commands without a dedicated tool.

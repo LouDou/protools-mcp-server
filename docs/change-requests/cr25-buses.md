@@ -2,8 +2,12 @@
 
 **Status:** Open
 
-**Severity: medium.** `route_track_output` takes signal path ids and describes
-bus creation as unavailable. `CreateSignalPath` creates one.
+**Severity: medium.** `route_track_output` takes signal path ids, which are hard
+to come by.
+
+**Pro Tools 2025.10 refuses to create a bus:** `CreateSignalPath` with
+`SPType_Bus` answers "not yet implemented". Whether 2026.4 accepts it is not
+verified.
 
 **What PTSL offers:**
 
@@ -17,7 +21,9 @@ only from creating the bus, or from a track that is already routed to it.
 **Change:**
 
 - `create_bus` creates a bus and remembers its id for the session, under
-  `~/.protools-mcp/buses.json`. It refuses a name that is already taken.
+  `~/.protools-mcp/buses.json`. It refuses a name that is already taken. Where
+  Pro Tools refuses, the error gives the alternatives: a bus made in I/O Setup
+  and `like_track`, or a routing folder, which makes its own bus.
 - `route_track_output` with `action: "assign"` also accepts `bus_name`, for a
   remembered bus, or `like_track`, to copy another track's output. An unknown
   `bus_name` gets an error that says to use `like_track`.

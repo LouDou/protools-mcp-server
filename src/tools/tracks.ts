@@ -1,5 +1,7 @@
 import { PTSLClient } from '../grpc/client.js';
 import { CommandId } from '../grpc/commands.js';
+import { rememberedBus } from '../buses.js';
+import { trackOutput } from '../snapshots.js';
 import { isFolderTrack } from './support.js';
 
 /**
@@ -227,13 +229,16 @@ export const trackTools = [
   {
     name: 'route_track_output',
     description:
-      'Get, assign, or clear a track\'s main output assignment. action="assign" requires signalpath_ids (from an existing routed track via action="get", or a CreateSignalPath response). Note: bus creation itself is not yet available via PTSL.',
+      'Get, assign, or clear a track\'s main output assignment. action="assign" takes one of bus_name (a bus made with create_bus), like_track (copy another track\'s output) or signalpath_ids. ' +
+      'PTSL does not link the name of an existing bus to its id, so for a bus made in Pro Tools use like_track with a track already routed to it.',
     inputSchema: {
       type: 'object',
       properties: {
         action: { type: 'string', enum: ['get', 'assign', 'clear'], description: 'Operation to perform' },
         track_names: { type: 'array', items: { type: 'string' }, description: 'Target tracks' },
-        signalpath_ids: { type: 'array', items: { type: 'string' }, description: 'Output signal path ids (required for assign)' },
+        signalpath_ids: { type: 'array', items: { type: 'string' }, description: 'assign: output signal path ids' },
+        bus_name: { type: 'string', description: 'assign: a bus created with create_bus in this session' },
+        like_track: { type: 'string', description: 'assign: use the same output as this track' },
       },
       required: ['action', 'track_names'],
     },
@@ -267,7 +272,7 @@ export async function handleTrackTool(
     case 'set_track_height':
       return await setTrackHeight(client, args.track_names, args.height);
     case 'route_track_output':
-      return await routeTrackOutput(client, args.action, args.track_names, args.signalpath_ids);
+      return await routeTrackOutput(client, args);
     default:
       throw new Error(`Unknown track tool: ${toolName}`);
   }
@@ -876,7 +881,28 @@ async function setTrackHeight(client: PTSLClient, trackNames: string[], height: 
   }
 }
 
-async function routeTrackOutput(client: PTSLClient, action: string, trackNames: string[], signalpathIds?: string[]) {
+/** The signal path ids an output is described by: explicit ids, a bus made by create_bus, or another track's output. */
+export async function resolveOutput(
+  client: PTSLClient, output: { signalpath_ids?: string[]; bus_name?: string; like_track?: string }
+): Promise<string[]> {
+  const given = [output.signalpath_ids?.length, output.bus_name, output.like_track].filter(Boolean).length;
+  if (given !== 1) {
+    throw new Error('Provide exactly one of signalpath_ids, bus_name or like_track.');
+  }
+  if (output.bus_name) return [(await rememberedBus(client, output.bus_name)).id];
+  if (output.like_track) {
+    const matches = (await fetchTracks(client)).filter((t) => t.name === output.like_track);
+    if (matches.length !== 1) throw new Error(`${matches.length || 'No'} track${matches.length === 1 ? '' : 's'} named "${output.like_track}".`);
+    const ids = await trackOutput(client, matches[0].id);
+    if (ids.length === 0) throw new Error(`"${output.like_track}" has no main output to copy.`);
+    return ids;
+  }
+  return output.signalpath_ids!;
+}
+
+async function routeTrackOutput(client: PTSLClient, args: any) {
+  const action: string = args.action;
+  const trackNames: string[] = args.track_names;
   try {
     if (action === 'get') {
       // GetTrackMainOutputAssignments takes only track_ids; a track_names field is silently ignored.
@@ -896,9 +922,7 @@ async function routeTrackOutput(client: PTSLClient, action: string, trackNames: 
       return { content: [{ type: 'text', text: `Cleared output on ${trackNames.length} track(s): ${trackNames.join(', ')}` }] };
     }
     if (action === 'assign') {
-      if (!signalpathIds || signalpathIds.length === 0) {
-        return { content: [{ type: 'text', text: 'action="assign" requires signalpath_ids.' }], isError: true };
-      }
+      const signalpathIds = await resolveOutput(client, args);
       const response = await client.sendRequest(CommandId.SetTrackMainOutputAssignments, {
         track_names: trackNames,
         signalpath_ids: signalpathIds,

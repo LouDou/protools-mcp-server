@@ -403,7 +403,8 @@ The MCP server provides 36 tools across multiple categories:
 - **create_track** - Create a track, optionally inside a folder (`parent_folder`)
 - **rename_track** - Rename a track (and its target playlist)
 - **delete_tracks** - Delete tracks, optionally discarding alternate playlists so their names can be reused
-- **set_track_color**, **set_track_height**, **route_track_output** - Track appearance and routing
+- **set_track_color**, **set_track_height**, **route_track_output** - Track appearance and routing; outputs by bus name or "like this track"
+- **create_bus** - Create a bus that tracks can then be routed to by name
 - **snapshot_tracks** / **restore_tracks** - Save and restore names, mutes, solos, solo safe, heights, colours and outputs
 
 ### Timeline & Clips
