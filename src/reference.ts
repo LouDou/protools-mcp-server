@@ -540,7 +540,7 @@ PREFER these typed track tools over raw \`ptsl_command\` — their input schemas
 - \`get_color_palette\` — returns parsed entries with the ready-to-use \`color_index\`, RGB, and a hue label.
 - \`set_track_height\`, \`delete_tracks\`, \`route_track_output\` (get/assign/clear main output; assign by \`bus_name\`, \`like_track\` or ids).
 - \`create_bus\` — CreateSignalPath, remembering the id. Pro Tools 2025.10 and 2026.4 refuse it.
-- \`find_buses\` — ids of existing mono and stereo buses, by routing a temporary track to each signal path. PTSL never gives a bus's name and id together; for a bus in use, copy the output of a routed track with \`like_track\`.
+- \`find_buses\` — ids of existing mono and stereo buses, by routing a temporary track to each signal path. Routing by name does this by itself when it has to, so renamed buses need no announcement. PTSL never gives a bus's name and id together; for a bus in use, copy the output of a routed track with \`like_track\`.
 - \`bounce_versions\` — ExportMix for a list of mix, mute, solo and per-track versions, over one session or a queue. Mutes and solos are restored and each file is checked.
 - \`create_session\`, \`import_stems\`, \`import_session_tracks\` — build a session from a template, audio files and other sessions.
 - \`organize_tracks\`, \`clean_up_names\`, \`strip_silence\` — tidy an existing session.

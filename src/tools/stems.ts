@@ -3,7 +3,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { measureLevels } from '../audio/analysis.js';
 import { AudioInfo, readAudioInfo, writeFirstChannel } from '../audio/wav.js';
-import { createBus, findRememberedBus, sourceNames } from '../buses.js';
+import { createBus, findRememberedBus, prepareBuses, sourceNames } from '../buses.js';
 import { PTSLClient } from '../grpc/client.js';
 import { CommandId, PermissionGroup } from '../grpc/commands.js';
 import { InstrumentRule, loadRules, matchRule } from '../rules.js';
@@ -71,7 +71,7 @@ export const stemTools = [
         },
         position: { type: 'string', description: 'Where every file starts: samples, timecode, min:secs or bars|beats (default: session start)' },
         create_folders: { type: 'string', enum: ['basic', 'routing', 'no'], description: 'Kind of folder to make when one is missing (default basic)' },
-        create_buses: { type: 'boolean', description: 'Create output buses that are not known, in stereo (default true). Run find_buses first for buses the session already has' },
+        create_buses: { type: 'boolean', description: 'Create output buses the session does not have, in stereo (default true)' },
         use_rules: { type: 'boolean', description: 'Apply the rules file (default true)' },
         rules_path: { type: 'string', description: 'Rules file to use instead of ~/.protools-mcp/rules.json' },
         dry_run: { type: 'boolean', description: 'Return the plan only (default true)' },
@@ -260,7 +260,6 @@ async function planImport(client: PTSLClient, args: any): Promise<ImportPlan> {
       if (known.includes(bus)) {
         throw new Error(`Bus "${bus}" is in use, but its id is not known. Use like_track with a track already routed to it.`);
       }
-      if (args.create_buses === false) throw new Error(`The id of a bus named "${bus}" is not known. Look it up with find_buses.`);
       newBuses.push(bus);
     }
   }
@@ -293,7 +292,7 @@ async function importStems(client: PTSLClient, args: any): Promise<ToolResult> {
     return success([
       '**Plan** (nothing has been changed)', '',
       ...(plan.newFolders.length ? [`New ${folderKind} folders: ${plan.newFolders.join(', ')}`] : []),
-      ...(plan.newBuses.length ? [`New buses: ${plan.newBuses.join(', ')}`] : []),
+      ...(plan.newBuses.length ? [`Buses to look up${args.create_buses === false ? '' : ', and create if the session does not have them'}: ${plan.newBuses.join(', ')}`] : []),
       `Position: sample ${plan.position}`,
       `Tracks (${plan.stems.length}):`,
       ...plan.stems.map((s) => {
@@ -314,8 +313,11 @@ async function importStems(client: PTSLClient, args: any): Promise<ToolResult> {
   let leftover = '';
   try {
     const missingBuses = new Set<string>();
-    for (const bus of plan.newBuses) {
+    const lookup = await prepareBuses(client, [...new Set(plan.stems.flatMap((s) => s.output_bus ?? []))]);
+    problems.push(...lookup.problems);
+    for (const [bus, reason] of lookup.missing) {
       try {
+        if (args.create_buses === false || !plan.newBuses.includes(bus)) throw new Error(reason);
         await createBus(client, bus, 'SFormat_Stereo');
       } catch (error) {
         missingBuses.add(bus);

@@ -1,3 +1,4 @@
+import { prepareBuses } from '../buses.js';
 import { PTSLClient } from '../grpc/client.js';
 import { PermissionGroup } from '../grpc/commands.js';
 import { loadRules, matchRule } from '../rules.js';
@@ -160,8 +161,12 @@ async function organizeTracks(client: PTSLClient, args: any): Promise<ToolResult
   const label = automaticLabel('organize');
   notes.push(...missingOutputs(await takeSnapshot(client, label, true)));
   const problems: string[] = [];
+  const buses = [...new Set<string>(items.map((i: any) => i.settings.output_bus).filter(Boolean))];
+  const lookup = await prepareBuses(client, buses);
+  problems.push(...lookup.problems);
+  for (const [bus, reason] of lookup.missing) problems.push(`Tracks meant for bus "${bus}" keep their output: ${reason}`);
   // Settings go first, while the names given are still the tracks' names.
-  for (const item of items) problems.push(...(await applySettings(client, item.track, item.settings)));
+  for (const item of items) problems.push(...(await applySettings(client, item.track, lookup.missing.has(item.settings.output_bus) ? { ...item.settings, output_bus: undefined } : item.settings)));
   const renamed = await renameTracks(client, items.map((i: any) => ({ from: i.track, to: i.newName })));
   problems.push(...renamed.problems);
   return {

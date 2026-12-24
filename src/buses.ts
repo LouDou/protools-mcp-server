@@ -8,6 +8,9 @@ import { errorText, listTracks, requireSession, sendStep } from './tools/support
 /**
  * Buses this server created or found. PTSL never gives the id of a bus along with
  * its name except when creating it, so the ids are kept here, by session.
+ *
+ * Buses get renamed, deleted and made in Pro Tools at any time, and nothing tells
+ * this server. A remembered name is a guess until the bus has been seen under it.
  */
 
 export interface Bus {
@@ -49,7 +52,7 @@ export async function rememberedBus(client: PTSLClient, name: string): Promise<B
   const exists = (await sourceNames(client, 'EMSType_Bus')).includes(name);
   throw new Error(exists
     ? `Bus "${name}" is in use, but its id is not known. Use like_track with a track that is already routed to it; if there is none, route one there in Pro Tools.`
-    : `The id of a bus named "${name}" is not known. Look it up with find_buses: PTSL does not list buses that nothing uses.`);
+    : `The id of a bus named "${name}" is not known.`);
 }
 
 export async function createBus(client: PTSLClient, name: string, format: string): Promise<Bus> {
@@ -80,10 +83,34 @@ export async function createBus(client: PTSLClient, name: string, format: string
   return bus;
 }
 
-function remember(sessionPath: string, found: Bus[]): void {
+/**
+ * Make sure of the ids of these buses, searching for those that are not known or
+ * go by another name. Returns why each of the others cannot be used.
+ */
+export async function prepareBuses(client: PTSLClient, names: string[]): Promise<{ missing: Map<string, string>; problems: string[] }> {
+  const missing = new Map<string, string>();
+  if (!names.length) return { missing, problems: [] };
+  let search: BusSearch;
+  try {
+    search = await findBuses(client, names);
+  } catch (error) {
+    for (const name of names) missing.set(name, `Bus "${name}" could not be looked up: ${errorText(error)}`);
+    return { missing, problems: [] };
+  }
+  for (const name of names) {
+    if (search.found.some((b) => b.name === name)) continue;
+    const whole = search.found.find((b) => b.names?.includes(name));
+    missing.set(name, whole ? `"${name}" is one side of bus "${whole.name}", and cannot be routed to by name.`
+      : search.unresolved.includes(name) ? `Bus "${name}" exists, but its id could not be told. Use like_track with a track that is already routed to it; if there is none, route one there in Pro Tools.`
+        : `No bus named "${name}" was found.${search.stopped ? ` ${search.stopped}` : ''}`);
+  }
+  return { missing, problems: search.problems };
+}
+
+function remember(sessionPath: string, found: Bus[], gone: string[] = []): void {
   const buses = load();
   const key = sessionKey(sessionPath);
-  buses[key] = [...(buses[key] ?? []).filter((b) => !found.some((f) => f.name === b.name || f.id === b.id)), ...found];
+  buses[key] = [...(buses[key] ?? []).filter((b) => !found.some((f) => f.name === b.name || f.id === b.id) && !gone.includes(b.id)), ...found];
   fs.mkdirSync(getConfigDir(), { recursive: true });
   fs.writeFileSync(busFile(), JSON.stringify(buses, null, 2));
 }
@@ -126,6 +153,8 @@ const TEMPORARY = 'MCP bus search';
  * and so does the number of names, so neither tells which id is the pair.
  *
  * A bus that is in use from the start shows no new name, so it cannot be found this way.
+ *
+ * Buses known from before are tried first, so one that has been renamed gets its new name.
  */
 export async function findBuses(client: PTSLClient, wanted: string[]): Promise<BusSearch> {
   const deadline = Date.now() + SEARCH_MS;
@@ -134,7 +163,10 @@ export async function findBuses(client: PTSLClient, wanted: string[]): Promise<B
   const tracks = await listTracks(client);
   const selected = tracks.filter((t) => !/None$/.test(String(t.track_attributes?.is_selected ?? 'None'))).map((t) => t.name);
   const inUse = await sourceNames(client, 'EMSType_Bus');
-  const known = (load()[sessionKey(session.path)] ?? []).filter((b) => b.opening === opening);
+  const remembered = (load()[sessionKey(session.path)] ?? []).filter((b) => b.opening === opening);
+  /** Those whose name is in use; the others have to be tried. */
+  const known = remembered.filter((b) => inUse.includes(b.name));
+  const gone: string[] = [];
   const namesOf = (b: Bus) => b.names ?? [b.name];
   const isKnown = (name: string) => known.some((b) => namesOf(b).includes(name));
   const asked = (names: string[]) => !wanted.length || names.some((n) => wanted.includes(n));
@@ -143,8 +175,7 @@ export async function findBuses(client: PTSLClient, wanted: string[]): Promise<B
     unresolved: inUse.filter((n) => !isKnown(n) && asked([n])),
     refused: [], stopped: '', problems: [],
   };
-  const sought = wanted.filter((w) => !inUse.includes(w) && !isKnown(w));
-  if (wanted.length && !sought.length) return result;
+  if (wanted.length && wanted.every((w) => inUse.includes(w))) return result;
 
   const create = async (type: string, format: string): Promise<string> => {
     const response = await sendStep(client, 'Creating a temporary track', CommandId.CreateNewTracks, {
@@ -164,7 +195,9 @@ export async function findBuses(client: PTSLClient, wanted: string[]): Promise<B
 
   /** The names each id brought up: none if it does not exist, is no bus, or was in use. */
   const tried = new Map<number, string[]>();
-  for (const id of known.flatMap((b) => b.ids ?? [])) tried.set(parseInt(id, 16), []);
+  const skip = (b: Bus) => (b.ids ?? []).forEach((id) => tried.set(parseInt(id, 16), []));
+  known.forEach(skip);
+  const sought = () => wanted.filter((w) => !inUse.includes(w) && !isKnown(w));
   /** Ids in a row with the same names, apart from `ignored` ones. Those whose ends were not both seen are left out. */
   const groups = (ignored: string[] = []) => {
     const all: { names: string[]; ids: number[] }[] = [];
@@ -182,7 +215,28 @@ export async function findBuses(client: PTSLClient, wanted: string[]): Promise<B
   try {
     const probe = await create('TType_Audio', 'TFormat_Stereo');
     const seeds = await outputOf(probe);
-    for (const track of tracks) {
+    const doubtful = remembered.filter((b) => !known.includes(b));
+    doubtful.sort((a, b) => Number(asked(namesOf(b))) - Number(asked(namesOf(a))));
+    for (const bus of doubtful) {
+      if (wanted.length && !sought().length) break;
+      let names: string[] = [];
+      try {
+        await assign(probe, bus.id);
+        names = await newNames();
+      } catch {
+        // The bus is not there any more.
+      }
+      if (!names.length) {
+        gone.push(bus.id);
+        continue;
+      }
+      const current = { ...bus, name: names.includes(bus.name) ? bus.name : names[0], names };
+      known.push(current);
+      skip(current);
+      result.found.push(...(asked(names) ? [current] : []));
+    }
+    const missing = sought();
+    for (const track of wanted.length && !missing.length ? [] : tracks) {
       if (Date.now() > deadline - SEARCH_MS + SEED_MS) break;
       try {
         seeds.push(...(await outputOf(track.id)));
@@ -223,11 +277,11 @@ export async function findBuses(client: PTSLClient, wanted: string[]): Promise<B
         if (exists) refusals = 0;
         if (exists) reached(n);
         tried.set(n, exists ? await newNames() : []);
-        if (sought.length && sought.every((w) => groups().some((g) => g.names.includes(w)))) return true;
+        if (missing.length && missing.every((w) => groups().some((g) => g.names.includes(w)))) return true;
       }
       return false;
     };
-    if (!(await scan(lowest, 1, highest))) await scan(lowest - 1, -1, lowest);
+    if ((!wanted.length || missing.length) && !(await scan(lowest, 1, highest))) await scan(lowest - 1, -1, lowest);
 
     // Something else that came into use during the search shows up beside every later id.
     await sendStep(client, 'ClearTrackMainOutputAssignments', CommandId.ClearTrackMainOutputAssignments, { track_ids: [probe] });
@@ -295,6 +349,6 @@ export async function findBuses(client: PTSLClient, wanted: string[]): Promise<B
     throw new Error('The session or its connection was closed during the search, so nothing was remembered.');
   }
   result.unresolved = [...new Set(result.unresolved)];
-  remember(session.path, result.found);
+  remember(session.path, [...known, ...result.found.filter((b) => !known.includes(b))], gone);
   return result;
 }

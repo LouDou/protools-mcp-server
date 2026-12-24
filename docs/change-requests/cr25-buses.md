@@ -39,10 +39,15 @@ stereo master fader accepts only the pair, which tells them apart.
   Pro Tools refuses, the error gives the alternatives: make the bus in
   I/O Setup, or use an existing one through `find_buses`.
 - `route_track_output` with `action: "assign"` also accepts `bus_name`, for a
-  remembered bus, or `like_track`, to copy another track's output. An unknown
-  `bus_name` gets an error that names `find_buses`, or `like_track` if the bus is
-  in use. After routing by name, the bus has to appear among those in use;
-  otherwise the outputs are put back and the id is forgotten.
+  remembered bus, or `like_track`, to copy another track's output. `organize_tracks`
+  and `import_stems` take a bus name as `output_bus`.
+- Buses get renamed, made and deleted in Pro Tools while the server runs, and
+  nothing announces it. So before routing by name, a bus that is not in use is
+  tried with a temporary track: a remembered id that shows another name takes
+  that name, one that shows none is forgotten, and a name that is still unknown
+  is searched for. After routing, the bus has to be in use and no other may have
+  come into use; otherwise the outputs are put back and the id is forgotten.
+  One case cannot be seen: buses that are all in use and have traded names.
 - `find_buses` finds existing buses as described above, with a temporary audio
   track and master faders that it deletes and checks are gone. It remembers the
   ids like those of created buses. The search starts at the outputs of the

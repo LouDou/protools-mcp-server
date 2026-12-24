@@ -230,26 +230,75 @@ test('find_buses goes past an id it cannot try, and is not misled by a bus used 
   assert.match(r.text, /Could not be tried: .*0x302.*wrong width/);
 });
 
-test('tracks that cannot be put back are named', async () => {
+/** Rename buses, as in I/O Setup: every id with names in the map gets the new ones. */
+function renamePaths(pt: FakeProTools, to: Record<string, string[]>): void {
+  for (const path of pt.paths.values()) path.names = to[path.names[0]] ?? path.names;
+}
+
+test('a bus renamed in Pro Tools is routed to by its new name only, without being told', async () => {
   const pt = withPaths();
-  await pt.call('find_buses', { names: ['Bus 3-4'] });
-  pt.paths.set('0x307', { names: ['Other'], master: 'TFormat_Stereo' });
-  pt.paths.delete('0x301');
-  const r = await pt.call('route_track_output', { action: 'assign', track_names: ['A', 'B'], bus_name: 'Bus 3-4' });
-  assert.match(r.text, /wrong output: "A"/);
+  await pt.call('find_buses');
+  renamePaths(pt, { 'Bus 1-2': ['Drum Bus', 'Drum L', 'Drum R'], 'Bus 3-4': ['Bus 1-2', 'Bus 1', 'Bus 2'] });
+  const route = (bus_name: string) => pt.call('route_track_output', { action: 'assign', track_names: ['A'], bus_name });
+  const before = pt.state();
+  assert.match((await route('Bus 3-4')).text, /No bus named "Bus 3-4"/);
+  assert.equal(pt.state(), before);
+  assert.equal((await route('Drum Bus')).isError, false);
+  assert.deepEqual(pt.tracks[0].output, ['0x304']);
+  assert.equal((await route('Bus 1-2')).isError, false);
+  assert.deepEqual(pt.tracks[0].output, ['0x307']);
+});
+
+test('buses are looked up when needed, once for all tracks', async () => {
+  const pt = withPaths();
+  const r = await pt.call('organize_tracks', { tracks: [{ track: 'A', output_bus: 'Bus 3-4' }, { track: 'B', output_bus: 'Gone', color: 'red' }], dry_run: false });
+  assert.match(r.text, /Tracks meant for bus "Gone" keep their output/);
+  assert.deepEqual(pt.tracks.map((t) => t.output), [['0x307'], ['0x355']]);
+  assert.equal(pt.tracks[1].color, pt.palette[7]);
+  assert.equal(pt.log.filter((c) => c === 'DeleteTracks').length, 1);
+});
+
+test('two buses in use that traded names are noticed when another bus comes up', async () => {
+  const pt = withPaths();
+  await pt.call('find_buses');
+  pt.tracks[0].output = ['0x307'];
+  renamePaths(pt, { 'Bus 1-2': ['Bus 3-4', 'Bus 3', 'Bus 4'], 'Bus 3-4': ['New', 'New L', 'New R'] });
+  pt.tracks[0].output = ['0x304'];
+  const r = await pt.call('route_track_output', { action: 'assign', track_names: ['B'], bus_name: 'Bus 3-4' });
+  assert.match(r.text, /has changed\. The outputs were put back/);
   assert.deepEqual(pt.tracks[1].output, ['0x355']);
 });
 
+/** Rename Bus 3-4 just after it has been looked up. */
+function renameLate(pt: FakeProTools): void {
+  const send = pt.sendRequest.bind(pt);
+  pt.sendRequest = async (id: number, body: any) => {
+    if (body?.track_names?.[0] === 'A' && body.signalpath_ids?.[0] === '0x307') renamePaths(pt, { 'Bus 3-4': ['Other'] });
+    return send(id, body);
+  };
+}
+
 test('an id that leads elsewhere is noticed, and the output put back', async () => {
   const pt = withPaths();
-  await pt.call('find_buses', { names: ['Bus 3-4'] });
-  pt.paths.set('0x307', { names: ['Other'], master: 'TFormat_Stereo' });
+  renameLate(pt);
   const before = pt.state();
-  const r = await pt.call('route_track_output', { action: 'assign', track_names: ['A'], bus_name: 'Bus 3-4' });
-  assert.ok(r.isError);
-  assert.match(r.text, /did not come into use/);
+  const r = await pt.call('route_track_output', { action: 'assign', track_names: ['A', 'B'], bus_name: 'Bus 3-4' });
+  assert.match(r.text, /has changed\. The outputs were put back/);
   assert.equal(pt.state(), before);
-  assert.match((await pt.call('route_track_output', { action: 'assign', track_names: ['A'], bus_name: 'Bus 3-4' })).text, /find_buses/);
+});
+
+test('tracks that cannot be put back are named', async () => {
+  const pt = withPaths();
+  await pt.call('find_buses', { names: ['Bus 3-4'] });
+  renameLate(pt);
+  const send = pt.sendRequest.bind(pt);
+  pt.sendRequest = async (id: number, body: any) => {
+    if (body?.track_names?.[0] === 'A') pt.paths.delete('0x301');
+    return send(id, body);
+  };
+  const r = await pt.call('route_track_output', { action: 'assign', track_names: ['A', 'B'], bus_name: 'Bus 3-4' });
+  assert.match(r.text, /wrong output: "A"/);
+  assert.deepEqual(pt.tracks[1].output, ['0x355']);
 });
 
 test('find_buses passes on a refusal that is not about the id, and checks its names', async () => {

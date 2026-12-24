@@ -1,6 +1,6 @@
 import { PTSLClient } from '../grpc/client.js';
 import { CommandId } from '../grpc/commands.js';
-import { forgetBus, rememberedBus, sourceNames } from '../buses.js';
+import { forgetBus, prepareBuses, rememberedBus, sourceNames } from '../buses.js';
 import { trackOutput } from '../snapshots.js';
 import { errorText, isFolderTrack, sendStep } from './support.js';
 
@@ -229,15 +229,15 @@ export const trackTools = [
   {
     name: 'route_track_output',
     description:
-      'Get, assign, or clear a track\'s main output assignment. action="assign" takes one of bus_name (a bus found with find_buses or made with create_bus), like_track (copy another track\'s output) or signalpath_ids. ' +
-      'For a bus that is already in use, use like_track with a track routed to it; for one that is not, run find_buses first.',
+      'Get, assign, or clear a track\'s main output assignment. action="assign" takes one of bus_name (an existing mono or stereo bus), like_track (copy another track\'s output) or signalpath_ids. ' +
+      'A bus whose id is not known is looked up first with a temporary track, as find_buses does, which can take 40 seconds. For a bus that was already in use then, use like_track with a track routed to it.',
     inputSchema: {
       type: 'object',
       properties: {
         action: { type: 'string', enum: ['get', 'assign', 'clear'], description: 'Operation to perform' },
         track_names: { type: 'array', items: { type: 'string' }, description: 'Target tracks' },
         signalpath_ids: { type: 'array', items: { type: 'string' }, description: 'assign: output signal path ids' },
-        bus_name: { type: 'string', description: 'assign: a bus found with find_buses, or made with create_bus, since the session was opened' },
+        bus_name: { type: 'string', description: 'assign: name of a bus, as it is in Pro Tools at the moment' },
         like_track: { type: 'string', description: 'assign: use the same output as this track' },
       },
       required: ['action', 'track_names'],
@@ -901,13 +901,15 @@ export async function resolveOutput(
   return output.signalpath_ids!;
 }
 
-/** Give tracks a main output. One given by bus name is checked, and taken back if that bus does not come into use. */
+/** Give tracks a main output. One given by bus name is checked, and taken back if another bus comes into use; see prepareBuses. */
 export async function assignOutput(
   client: PTSLClient, trackNames: string[], output: { signalpath_ids?: string[]; bus_name?: string; like_track?: string }
 ): Promise<void> {
   const ids = await resolveOutput(client, output);
   const before: { id: string; name: string; output: string[] }[] = [];
+  let usedBefore: string[] = [];
   if (output.bus_name) {
+    usedBefore = await sourceNames(client, 'EMSType_Bus');
     for (const track of (await fetchTracks(client)).filter((t) => trackNames.includes(t.name))) {
       before.push({ id: track.id, name: track.name, output: await trackOutput(client, track.id) });
     }
@@ -920,7 +922,9 @@ export async function assignOutput(
   } catch (error) {
     throw new Error(`The outputs were changed, but could not be checked against bus "${output.bus_name}": ${errorText(error)}`);
   }
-  if (inUse.includes(output.bus_name)) return;
+  // A bus in use from before brings up no names; names that appear then belong to another one.
+  const surprise = usedBefore.includes(output.bus_name) && inUse.some((n) => !usedBefore.includes(n));
+  if (inUse.includes(output.bus_name) && !surprise) return;
 
   const stuck: string[] = [];
   for (const track of before) {
@@ -934,7 +938,7 @@ export async function assignOutput(
   }
   const outcome = stuck.length ? `These tracks could not be put back and have the wrong output: ${stuck.join(', ')}.` : 'The outputs were put back.';
   await forgetBus(client, output.bus_name).catch(() => undefined);
-  throw new Error(`Bus "${output.bus_name}" did not come into use, so its id is out of date. ${outcome} Run find_buses again.`);
+  throw new Error(`Bus "${output.bus_name}" is not where it was, so its name or id has changed. ${outcome}`);
 }
 
 async function routeTrackOutput(client: PTSLClient, args: any) {
@@ -959,7 +963,10 @@ async function routeTrackOutput(client: PTSLClient, args: any) {
       return { content: [{ type: 'text', text: `Cleared output on ${trackNames.length} track(s): ${trackNames.join(', ')}` }] };
     }
     if (action === 'assign') {
+      const { missing, problems } = await prepareBuses(client, args.bus_name && !args.like_track && !args.signalpath_ids?.length ? [args.bus_name] : []);
+      if (missing.size) throw new Error([...missing.values(), ...problems].join(' '));
       await assignOutput(client, trackNames, args);
+      if (problems.length) return { content: [{ type: 'text', text: `Assigned output on ${trackNames.join(', ')}. Problem: ${problems.join(' ')}` }], isError: true };
       return { content: [{ type: 'text', text: `Assigned output on ${trackNames.length} track(s): ${trackNames.join(', ')}` }] };
     }
     return { content: [{ type: 'text', text: `Unknown action "${action}". Use get, assign, or clear.` }], isError: true };

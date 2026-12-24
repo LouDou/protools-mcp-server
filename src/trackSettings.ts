@@ -14,7 +14,7 @@ export interface TrackSettings {
 export const TRACK_SETTINGS_SCHEMA = {
   color: { type: 'string', description: 'Curated name (red, blue, ...) or hex' },
   height: { type: 'string', description: 'THeight_Micro, _Mini, _Small, _Medium, _Large, _Jumbo or _Extreme' },
-  output_bus: { type: 'string', description: 'Send the main output to this bus (one found with find_buses or made with create_bus)' },
+  output_bus: { type: 'string', description: 'Send the main output to this bus; its id is looked up if needed' },
   like_track: { type: 'string', description: 'Use the same main output as this track' },
 };
 
